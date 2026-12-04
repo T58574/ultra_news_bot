@@ -32,14 +32,19 @@ def is_rate_limit_error(exc: Exception) -> bool:
 
 
 def is_transient_error(exc: Exception) -> bool:
-    """Return True for temporary overload or rate-limit errors worth retrying once."""
+    """Return True for temporary overload, timeout, or rate-limit errors worth retrying."""
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
     if is_rate_limit_error(exc):
         return True
     code = getattr(exc, "code", None)
     if code in (500, 502, 503, 504):
         return True
     msg = str(exc).lower()
-    return any(token in msg for token in ("503", "unavailable", "high demand", "overloaded"))
+    return any(
+        token in msg
+        for token in ("503", "unavailable", "high demand", "overloaded", "timeout", "timed out")
+    )
 
 
 class GeminiAllModelsFailedError(RuntimeError):
@@ -65,8 +70,12 @@ class GeminiRouter:
         self.settings = settings
         self.db = db
         self.warnings: list[str] = []
+        timeout_ms = max(5000, int(float(settings.gemini_timeout_seconds) * 1000))
         self._client = (
-            genai.Client(api_key=settings.google_api_key)
+            genai.Client(
+                api_key=settings.google_api_key,
+                http_options=types.HttpOptions(timeout=timeout_ms),
+            )
             if settings.google_api_key
             else None
         )
@@ -100,15 +109,19 @@ class GeminiRouter:
             errors = []
             for model in candidates:
                 try:
-                    response = await asyncio.to_thread(
-                        self._client.models.generate_content,
-                        model=model,
-                        contents=user_prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_prompt,
-                            temperature=0.2,
-                            response_mime_type="application/json",
+                    call_timeout = max(10.0, float(self.settings.gemini_timeout_seconds) + 5.0)
+                    response = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._client.models.generate_content,
+                            model=model,
+                            contents=user_prompt,
+                            config=types.GenerateContentConfig(
+                                system_instruction=system_prompt,
+                                temperature=0.2,
+                                response_mime_type="application/json",
+                            ),
                         ),
+                        timeout=call_timeout,
                     )
                     self.db.record_llm_call(model)
                     text = response.text or ""
@@ -188,6 +201,7 @@ class GeminiRouter:
             "SKIP niche developer tooling, compilers, CI/testing internals, low-level exploits, router hacks, "
             "and obscure CLI utilities unless they have major mainstream product impact. "
             "Merge stories about the exact same event (keep the highest-signal uid). "
+            "Diversify sources: avoid picking more than 2-3 items from the same publication when other strong options exist. "
             "Balance across active categories when quality permits. "
             f"Active categories: {cat_desc}. "
             'Return strict JSON: {"selected": [{"uid": "...", "category": "...", "reason": "short"}]}'
@@ -230,8 +244,8 @@ class GeminiRouter:
     async def summarize_digest(
         self,
         items: list[NewsItem],
-    ) -> tuple[list[DigestEntry], str]:
-        """Step 2: write crisp Russian summaries for the selected items in one call."""
+    ) -> tuple[list[DigestEntry], str, str]:
+        """Step 2: write crisp Russian summaries + edition TL;DR in one call."""
         payload = [
             {
                 "uid": item.uid,
@@ -247,13 +261,17 @@ class GeminiRouter:
         ]
 
         system_prompt = (
-            "Ты редактор технологического дайджеста для UX-специалиста и продуктового маркетолога. "
-            "Пиши на русском языке, живым и понятным языком, без хардкорного программистского жаргона и воды. "
-            "Для каждой новости выдай:\n"
-            "- headline: цепляющий заголовок;\n"
-            "- summary: выжимку в 2–3 предложения (что произошло и как это влияет на пользователей, продукт или рынок);\n"
-            "- insight: одно короткое предложение (до 15 слов) с практическим выводом для UX, продукта или маркетинга.\n"
-            'Верни строгий JSON: {"entries": [{"uid": "...", "headline": "...", "summary": "...", "insight": "..."}]}'
+            "Ты главный редактор технологического дайджеста для UX-специалиста и продуктового маркетолога. "
+            "Пиши на живом, точном русском языке, без канцелярита, воды и хардкорного программистского жаргона. "
+            "Верни строгий JSON:\n"
+            '{"tldr": "...", "entries": [{"uid": "...", "headline": "...", "summary": "...", "insight": "..."}]}\n'
+            "Правила:\n"
+            "- tldr: 1–2 коротких предложения (до 220 символов), главная картина и главный нерв этого выпуска.\n"
+            "- headline: точный, цепляющий заголовок без кликбейта.\n"
+            "- summary: выжимка в 2–3 предложения — конкретика, цифры и как это влияет на пользователей, продукт или рынок.\n"
+            "- insight: ОПЦИОНАЛЬНО (до 15 слов). Пиши ТОЛЬКО если есть конкретный, неочевидный практический вывод "
+            "для UX, продукта или маркетинга. Если новость общенаучная или вывод банальный вроде "
+            "«следите за трендом» / «используйте ИИ» — оставляй insight пустой строкой \"\"."
         )
         user_prompt = json.dumps(payload, ensure_ascii=False)
 
@@ -261,6 +279,7 @@ class GeminiRouter:
             self.settings.gemini_summary_model, system_prompt, user_prompt
         )
         raw_entries = data.get("entries", []) if isinstance(data, dict) else []
+        tldr = str(data.get("tldr") or "").strip() if isinstance(data, dict) else ""
         by_uid = {item.uid: item for item in items}
 
         entries: list[DigestEntry] = []
@@ -284,4 +303,29 @@ class GeminiRouter:
                     image_url=item.image_url,
                 )
             )
-        return entries, used_model
+        return entries, used_model, tldr
+
+    async def summarize_weekly(
+        self,
+        digests_text: str,
+        period_label: str,
+    ) -> tuple[dict[str, Any], str]:
+        """Synthesize 3-5 macro trends from the past week's saved digests."""
+        system_prompt = (
+            "Ты главный редактор технологического дайджеста для UX-специалиста и продуктового маркетолога. "
+            "Проанализируй все выпуски за неделю и собери ёмкие «Итоги недели» на живом русском языке без воды.\n"
+            "Верни строгий JSON:\n"
+            "{\n"
+            '  "tldr": "1–2 предложения: главная тема недели",\n'
+            '  "trends": [\n'
+            '    {"title": "Короткий заголовок тренда", "summary": "2–3 предложения, связывающие события недели", "takeaway": "1 короткий практический вывод"}\n'
+            "  ],\n"
+            '  "watch_next": "1 предложение: за чем следить на следующей неделе"\n'
+            "}\n"
+            "Собери от 3 до 5 сильных трендов, объединяя связанные события недели в общую картину."
+        )
+        user_prompt = f"Период: {period_label}\n\nМатериалы выпусков недели:\n{digests_text[:35000]}"
+        data, used_model = await self._call_json(
+            self.settings.gemini_summary_model, system_prompt, user_prompt
+        )
+        return (data if isinstance(data, dict) else {}), used_model

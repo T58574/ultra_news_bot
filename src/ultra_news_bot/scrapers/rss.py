@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
 
@@ -65,6 +65,12 @@ async def _fetch_single_feed(
     url = feed_cfg["url"]
     name = feed_cfg.get("name", url)
     category = feed_cfg.get("category", "code")
+    custom_lookback = feed_cfg.get("lookback_hours")
+    effective_since = (
+        datetime.now(timezone.utc) - timedelta(hours=int(custom_lookback))
+        if custom_lookback
+        else since
+    )
     try:
         resp = await client.get(
             url,
@@ -84,7 +90,7 @@ async def _fetch_single_feed(
         if not link or not title:
             continue
         published_at = _parse_entry_date(entry)
-        if published_at < since:
+        if published_at < effective_since:
             continue
 
         raw_summary = entry.get("summary") or entry.get("description") or ""

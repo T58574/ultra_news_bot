@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule Ultra News Bot (Sunday Weekly Trends Digest)
+
+[Timer]
+OnCalendar=Sun *-*-* 21:00:00
+Persistent=true
+Unit=ultra-news-bot-weekly.service
+
+[Install]
+WantedBy=timers.target

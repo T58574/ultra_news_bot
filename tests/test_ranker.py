@@ -116,3 +116,44 @@ def test_dedup_against_recent_db_titles_and_category_balance(tmp_path: Path) -> 
     uids = {item.uid for item in result}
     assert "dup_hist" not in uids
     assert uids == {"ai_1", "space_1"}
+
+
+def test_ranker_enforces_max_per_source_cap(tmp_path: Path) -> None:
+    db = BotDatabase(tmp_path / "test_cap.db")
+    now = datetime.now(timezone.utc)
+    cats = {"tech_biz": {"label": "TECH", "enabled": True, "keywords": ["startup"]}}
+    distinct_topics = [
+        "Alpha startup raises seed round for robotics",
+        "Beta startup launches analytics dashboard for teams",
+        "Gamma startup acquires European fintech platform",
+        "Delta startup opens new hardware lab in Austin",
+        "Epsilon startup pivots to enterprise security suite",
+        "Zeta startup releases mobile commerce SDK",
+    ]
+    items = [
+        NewsItem(
+            uid=f"tc_{i}",
+            title=title,
+            url=f"https://techcrunch.com/story-{i}",
+            source_kind="rss",
+            source_name="TechCrunch",
+            category="tech_biz",
+            published_at=now - timedelta(minutes=i),
+        )
+        for i, title in enumerate(distinct_topics)
+    ] + [
+        NewsItem(
+            uid="verge_1",
+            title="Different product launch on consumer market",
+            url="https://theverge.com/launch-1",
+            source_kind="rss",
+            source_name="The Verge",
+            category="tech_biz",
+            published_at=now - timedelta(hours=2),
+        )
+    ]
+
+    result = deduplicate_and_rank(items, cats, db, max_candidates=10, max_per_source=2)
+    tc_count = sum(1 for item in result if item.source_name == "TechCrunch")
+    assert tc_count == 2
+    assert any(item.uid == "verge_1" for item in result)

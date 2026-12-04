@@ -1,5 +1,6 @@
 """One-shot digest runner intended for systemd timer / cron or manual CLI runs."""
 
+import argparse
 import asyncio
 import html
 import logging
@@ -7,7 +8,7 @@ import sys
 
 from ..config import Settings
 from ..db import BotDatabase
-from ..pipeline import run_digest_pipeline
+from ..pipeline import run_digest_pipeline, run_weekly_pipeline
 from ..pipeline.llm import GeminiAllModelsFailedError, is_rate_limit_error
 from .telegram import TelegramClient, send_digest_to_chat
 
@@ -46,17 +47,41 @@ async def run_once(
     telegram: TelegramClient,
     settings: Settings,
     db: BotDatabase,
+    *,
+    weekly: bool = False,
+    dry_run: bool = False,
 ) -> bool:
-    """Run a single digest pipeline and deliver results. Returns True on success."""
+    """Run a single digest (or weekly synthesis) and deliver results. Returns True on success."""
     admin_chat_id = _resolve_admin_chat_id(settings, db)
     target_chat_id: int | str | None = settings.digest_target_chat_id or admin_chat_id
-    if target_chat_id is None:
+    if not dry_run and target_chat_id is None:
         logger.error("No TELEGRAM_CHANNEL_ID or ALLOWED_USER_IDS configured")
         return False
 
-    logger.info("Running one-shot digest for target=%s", target_chat_id)
+    mode_label = "weekly" if weekly else "daily"
+    logger.info("Running one-shot %s digest for target=%s (dry_run=%s)", mode_label, target_chat_id, dry_run)
     try:
-        payload = await run_digest_pipeline(settings, db)
+        payload = (
+            await run_weekly_pipeline(settings, db)
+            if weekly
+            else await run_digest_pipeline(settings, db, dry_run=dry_run)
+        )
+        if dry_run:
+            for idx, msg in enumerate(payload.rendered_messages, start=1):
+                print(f"\n=== DRY RUN MESSAGE {idx}/{len(payload.rendered_messages)} ({len(msg)} chars) ===")
+                print(msg)
+            logger.info(
+                "Dry-run %s completed (scanned=%d, selected=%d, models=%s/%s, cover=%s)",
+                mode_label,
+                payload.total_scanned,
+                len(payload.entries),
+                payload.model_filter,
+                payload.model_summary,
+                payload.cover_image_url,
+            )
+            return True
+
+        assert target_chat_id is not None
         await send_digest_to_chat(
             telegram,
             target_chat_id,
@@ -73,8 +98,9 @@ async def run_once(
                 f"но были срабатывания фолбека/лимитов:\n{html.escape(warn_text)}</code>",
             )
         logger.info(
-            "Digest delivered to %s (scanned=%d, selected=%d, models=%s/%s)",
+            "Digest delivered to %s (mode=%s, scanned=%d, selected=%d, models=%s/%s)",
             target_chat_id,
+            mode_label,
             payload.total_scanned,
             len(payload.entries),
             payload.model_filter,
@@ -83,6 +109,8 @@ async def run_once(
         return True
     except Exception as exc:
         logger.exception("Digest pipeline failed")
+        if dry_run:
+            return False
         is_limit = (
             isinstance(exc, GeminiAllModelsFailedError) and exc.is_rate_limit
         ) or is_rate_limit_error(exc)
@@ -104,22 +132,26 @@ async def run_once(
         return False
 
 
-async def _run() -> int:
+async def _run(weekly: bool = False, dry_run: bool = False) -> int:
     settings = Settings()
-    if not settings.telegram_bot_token:
+    if not dry_run and not settings.telegram_bot_token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is missing in .env")
 
     db = BotDatabase(settings.db_path)
     async with TelegramClient(
-        token=settings.telegram_bot_token,
+        token=settings.telegram_bot_token or "dry-run-token",
         timeout_seconds=settings.http_timeout_seconds,
     ) as telegram:
-        ok = await run_once(telegram, settings, db)
+        ok = await run_once(telegram, settings, db, weekly=weekly, dry_run=dry_run)
     return 0 if ok else 1
 
 
 def main() -> None:
-    sys.exit(asyncio.run(_run()))
+    parser = argparse.ArgumentParser(description="Ultra News Bot one-shot runner")
+    parser.add_argument("--weekly", action="store_true", help="Generate Sunday weekly trends digest")
+    parser.add_argument("--dry-run", action="store_true", help="Run pipeline and print without posting to Telegram")
+    args = parser.parse_args()
+    sys.exit(asyncio.run(_run(weekly=args.weekly, dry_run=args.dry_run)))
 
 
 if __name__ == "__main__":

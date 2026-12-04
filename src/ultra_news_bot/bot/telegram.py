@@ -91,7 +91,7 @@ async def send_digest_to_chat(
                 parse_mode="HTML",
             )
         except Exception as exc:
-            logger.debug("Cover photo skipped (%s): %s", cover_image_url, exc)
+            logger.warning("Cover photo skipped (%s): %s", cover_image_url, exc)
 
     for chunk in messages:
         await telegram.send_message(

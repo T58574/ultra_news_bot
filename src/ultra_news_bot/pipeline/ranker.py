@@ -78,8 +78,12 @@ def _compute_rank(item: NewsItem, categories_cfg: dict[str, Any], now: datetime)
     return round(engagement + freshness + kw_bonus, 3)
 
 
-def _balance_by_category(items: list[NewsItem], max_candidates: int) -> list[NewsItem]:
-    """Interleave top items across categories so one noisy topic cannot crowd out others."""
+def _balance_by_category(
+    items: list[NewsItem],
+    max_candidates: int,
+    max_per_source: int | None = None,
+) -> list[NewsItem]:
+    """Interleave top items across categories with optional per-source cap."""
     buckets: dict[str, list[NewsItem]] = defaultdict(list)
     for item in items:
         buckets[item.category].append(item)
@@ -95,19 +99,25 @@ def _balance_by_category(items: list[NewsItem], max_candidates: int) -> list[New
     )
 
     balanced: list[NewsItem] = []
-    idx = 0
+    source_counts: dict[str, int] = defaultdict(int)
+    pointers: dict[str, int] = {cat: 0 for cat in cat_order}
     while len(balanced) < max_candidates:
         added_in_round = False
         for cat in cat_order:
             bucket = buckets[cat]
-            if idx < len(bucket):
-                balanced.append(bucket[idx])
+            while pointers[cat] < len(bucket):
+                candidate = bucket[pointers[cat]]
+                pointers[cat] += 1
+                if max_per_source is not None and source_counts[candidate.source_name] >= max_per_source:
+                    continue
+                balanced.append(candidate)
+                source_counts[candidate.source_name] += 1
                 added_in_round = True
-                if len(balanced) >= max_candidates:
-                    break
+                break
+            if len(balanced) >= max_candidates:
+                break
         if not added_in_round:
             break
-        idx += 1
     return balanced
 
 
@@ -116,6 +126,7 @@ def deduplicate_and_rank(
     categories_cfg: dict[str, Any],
     db: BotDatabase,
     max_candidates: int = 70,
+    max_per_source: int | None = None,
 ) -> list[NewsItem]:
     """Filter seen URLs, collapse duplicates (batch + 72h history), score, and balance."""
     now = datetime.now(timezone.utc)
@@ -145,4 +156,4 @@ def deduplicate_and_rank(
         kept_tokens.append(tokens)
         unique_items.append(item)
 
-    return _balance_by_category(unique_items, max_candidates)
+    return _balance_by_category(unique_items, max_candidates, max_per_source=max_per_source)

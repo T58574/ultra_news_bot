@@ -1,0 +1,11 @@
+[Unit]
+Description=Ultra News Bot (Sunday Weekly Trends Digest)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=PROJECT_ROOT
+ExecStart=PROJECT_ROOT/.venv/bin/ultra-news-bot --weekly
+StandardOutput=journal
+StandardError=journal

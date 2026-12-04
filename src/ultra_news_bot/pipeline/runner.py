@@ -2,7 +2,10 @@
 
 import asyncio
 import logging
+import re
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -12,14 +15,34 @@ from ..db import BotDatabase
 from ..models import DigestPayload, NewsItem
 from ..scrapers import fetch_github, fetch_hackernews, fetch_reddit, fetch_rss_feeds
 from .extractor import enrich_selected_items
-from .formatter import render_digest_messages
+from .formatter import render_digest_messages, render_weekly_messages
 from .llm import GeminiRouter
 from .ranker import deduplicate_and_rank, normalize_url
 
 logger = logging.getLogger(__name__)
 
+_UNSUPPORTED_IMAGE_EXTS = (".avif", ".svg", ".ico", ".heic", ".heif")
 
-async def run_digest_pipeline(settings: Settings, db: BotDatabase) -> DigestPayload:
+
+def is_telegram_compatible_image(url: str | None) -> bool:
+    """Reject image formats Telegram Bot API sendPhoto cannot render (e.g. AVIF/SVG)."""
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    parts = urlsplit(url.strip())
+    path_lower = parts.path.lower()
+    if any(path_lower.endswith(ext) for ext in _UNSUPPORTED_IMAGE_EXTS):
+        return False
+    query_lower = parts.query.lower()
+    if "format=avif" in query_lower or "format=svg" in query_lower:
+        return False
+    return True
+
+
+async def run_digest_pipeline(
+    settings: Settings,
+    db: BotDatabase,
+    dry_run: bool = False,
+) -> DigestPayload:
     """Collect sources, rank algorithmically, run 2-step Gemini batch, and format."""
     sources_cfg = load_sources_config(settings.sources_path)
     categories_cfg = sources_cfg.get("categories", {})
@@ -49,11 +72,13 @@ async def run_digest_pipeline(settings: Settings, db: BotDatabase) -> DigestPayl
         all_items: list[NewsItem] = [*hn_items, *reddit_items, *github_items, *rss_items]
         logger.info("Collected %d raw items", len(all_items))
 
+        pool_cap_per_source = max(4, settings.max_items_per_source * 2)
         candidates = deduplicate_and_rank(
             all_items,
             categories_cfg=categories_cfg,
             db=db,
             max_candidates=settings.max_candidates_for_llm,
+            max_per_source=pool_cap_per_source,
         )
 
         now_local = datetime.now(ZoneInfo(settings.timezone))
@@ -102,19 +127,25 @@ async def run_digest_pipeline(settings: Settings, db: BotDatabase) -> DigestPayl
         )
         by_uid = {item.uid: item for item in candidates}
         selected_items: list[NewsItem] = []
+        source_counts: dict[str, int] = defaultdict(int)
+        max_per_src = max(1, int(settings.max_items_per_source))
         for meta in selected_meta:
             item = by_uid.get(meta.uid)
-            if item:
+            if item and source_counts[item.source_name] < max_per_src:
                 item.category = meta.category
                 selected_items.append(item)
+                source_counts[item.source_name] += 1
 
         if not selected_items:
             selected_items = candidates[: settings.top_items_to_summarize]
 
         await enrich_selected_items(client, selected_items)
-        entries, used_summary_model = await router.summarize_digest(selected_items)
+        entries, used_summary_model, tldr = await router.summarize_digest(selected_items)
 
-        cover_image_url = next((e.image_url for e in entries if e.image_url), None)
+        cover_image_url = next(
+            (e.image_url for e in entries if is_telegram_compatible_image(e.image_url)),
+            None,
+        )
         messages = render_digest_messages(
             entries=entries,
             categories_cfg=categories_cfg,
@@ -124,16 +155,18 @@ async def run_digest_pipeline(settings: Settings, db: BotDatabase) -> DigestPayl
             model_filter=used_filter_model,
             model_summary=used_summary_model,
             edition_label=edition_label,
+            tldr=tldr,
         )
 
-        db.mark_seen([(normalize_url(item.url), item.title) for item in selected_items])
-        db.save_digest(
-            created_at=now,
-            cover_image_url=cover_image_url,
-            messages=messages,
-            total_scanned=len(all_items),
-            selected_count=len(entries),
-        )
+        if not dry_run:
+            db.mark_seen([(normalize_url(item.url), item.title) for item in selected_items])
+            db.save_digest(
+                created_at=now,
+                cover_image_url=cover_image_url,
+                messages=messages,
+                total_scanned=len(all_items),
+                selected_count=len(entries),
+            )
 
         return DigestPayload(
             created_at=now,
@@ -146,3 +179,63 @@ async def run_digest_pipeline(settings: Settings, db: BotDatabase) -> DigestPayl
             rendered_messages=messages,
             warnings=router.warnings,
         )
+
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+async def run_weekly_pipeline(
+    settings: Settings,
+    db: BotDatabase,
+    days: int = 7,
+) -> DigestPayload:
+    """Build Sunday 'Weekly Trends' synthesis from the last N days of saved digests."""
+    now_local = datetime.now(ZoneInfo(settings.timezone))
+    now = now_local.astimezone(timezone.utc)
+    start_local = now_local - timedelta(days=days)
+    period_label = f"{start_local.strftime('%d.%m')} — {now_local.strftime('%d.%m.%Y')}"
+
+    recent_digests = db.get_digests_since(days=days)
+    if not recent_digests:
+        messages = render_weekly_messages(
+            weekly_data={},
+            created_at=now_local,
+            period_label=period_label,
+            digests_count=0,
+            model_summary=settings.gemini_summary_model,
+        )
+        return DigestPayload(
+            created_at=now,
+            total_scanned=0,
+            candidates_sent=0,
+            model_filter="weekly-db",
+            model_summary=settings.gemini_summary_model,
+            rendered_messages=messages,
+        )
+
+    chunks: list[str] = []
+    total_scanned = 0
+    for d in recent_digests:
+        total_scanned += int(d.get("total_scanned") or 0)
+        plain = _HTML_TAG_RE.sub("", "\n".join(d.get("messages") or []))
+        chunks.append(f"--- DIGEST {d['created_at'][:16]} ---\n{plain}")
+    digests_text = "\n\n".join(chunks)
+
+    router = GeminiRouter(settings, db)
+    weekly_data, used_model = await router.summarize_weekly(digests_text, period_label)
+    messages = render_weekly_messages(
+        weekly_data=weekly_data,
+        created_at=now_local,
+        period_label=period_label,
+        digests_count=len(recent_digests),
+        model_summary=used_model,
+    )
+    return DigestPayload(
+        created_at=now,
+        total_scanned=total_scanned,
+        candidates_sent=len(recent_digests),
+        model_filter="weekly-db",
+        model_summary=used_model,
+        rendered_messages=messages,
+        warnings=router.warnings,
+    )

@@ -151,6 +151,29 @@ class BotDatabase:
                 "selected_count": row["selected_count"],
             }
 
+    def get_digests_since(self, days: int = 7) -> list[dict]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT created_at, cover_image_url, messages_json, total_scanned, selected_count
+                FROM digests
+                WHERE created_at >= ?
+                ORDER BY id ASC
+                """,
+                (cutoff,),
+            ).fetchall()
+            return [
+                {
+                    "created_at": row["created_at"],
+                    "cover_image_url": row["cover_image_url"],
+                    "messages": json.loads(row["messages_json"]),
+                    "total_scanned": row["total_scanned"],
+                    "selected_count": row["selected_count"],
+                }
+                for row in rows
+            ]
+
     def set_state(self, key: str, value: str) -> None:
         with self._connect() as conn:
             conn.execute(

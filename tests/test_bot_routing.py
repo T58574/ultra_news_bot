@@ -15,7 +15,9 @@ from ultra_news_bot.pipeline.llm import (
     GeminiAllModelsFailedError,
     GeminiRouter,
     is_rate_limit_error,
+    is_transient_error,
 )
+from ultra_news_bot.pipeline.runner import is_telegram_compatible_image
 
 
 def test_digest_target_chat_id() -> None:
@@ -225,3 +227,13 @@ async def test_run_once_sends_to_channel_and_alerts_admin_on_warning_and_failure
     alert_kwargs = telegram.send_message.await_args_list[0].kwargs
     assert alert_kwargs["chat_id"] == 6330621657
     assert "GEMINI RATE LIMIT" in alert_kwargs["text"]
+
+
+def test_cover_image_filter_and_timeout_is_transient() -> None:
+    assert is_telegram_compatible_image("https://example.com/photo.jpg") is True
+    assert is_telegram_compatible_image("https://example.com/photo.png?w=1200") is True
+    assert is_telegram_compatible_image("https://theverge.com/img.avif?quality=90") is False
+    assert is_telegram_compatible_image("https://example.com/img?format=avif") is False
+    assert is_telegram_compatible_image("https://example.com/icon.svg") is False
+    assert is_telegram_compatible_image(None) is False
+    assert is_transient_error(TimeoutError("request timed out")) is True

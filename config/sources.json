@@ -49,7 +49,7 @@
     "min_score": 120
   },
   "reddit": {
-    "enabled": true,
+    "enabled": false,
     "min_score": 40,
     "limit_per_sub": 12,
     "subreddits": [
@@ -84,24 +84,63 @@
       "name": "Google Blog",
       "url": "https://blog.google/rss/",
       "category": "ai",
+      "lookback_hours": 48,
       "enabled": true
     },
     {
       "name": "OpenAI News",
       "url": "https://openai.com/news/rss.xml",
       "category": "ai",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "Anthropic News",
+      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+      "category": "ai",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "Hugging Face Blog",
+      "url": "https://huggingface.co/blog/feed.xml",
+      "category": "ai",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "MIT Tech Review",
+      "url": "https://www.technologyreview.com/feed/",
+      "category": "ai",
+      "lookback_hours": 48,
       "enabled": true
     },
     {
       "name": "NN/g UX Research",
       "url": "https://www.nngroup.com/feed/rss/",
       "category": "ux_product",
+      "lookback_hours": 72,
       "enabled": true
     },
     {
       "name": "UX Collective",
       "url": "https://uxdesign.cc/feed",
       "category": "ux_product",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "Smashing Magazine",
+      "url": "https://www.smashingmagazine.com/feed/",
+      "category": "ux_product",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "Lenny's Newsletter",
+      "url": "https://www.lennysnewsletter.com/feed",
+      "category": "ux_product",
+      "lookback_hours": 72,
       "enabled": true
     },
     {
@@ -123,15 +162,31 @@
       "enabled": true
     },
     {
+      "name": "Platformer",
+      "url": "https://www.platformer.news/rss/",
+      "category": "tech_biz",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "Ahrefs Blog",
+      "url": "https://ahrefs.com/blog/feed/",
+      "category": "tech_biz",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
       "name": "Quanta Magazine",
       "url": "https://api.quantamagazine.org/feed/",
       "category": "space_sci",
+      "lookback_hours": 72,
       "enabled": true
     },
     {
       "name": "Spaceflight Now",
       "url": "https://spaceflightnow.com/feed/",
       "category": "space_sci",
+      "lookback_hours": 48,
       "enabled": true
     },
     {
@@ -150,7 +205,8 @@
       "name": "Simon Willison",
       "url": "https://simonwillison.net/atom/everything/",
       "category": "ai",
-      "enabled": false
+      "lookback_hours": 48,
+      "enabled": true
     },
     {
       "name": "Krebs on Security",
