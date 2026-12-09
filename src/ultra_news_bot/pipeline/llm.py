@@ -1,10 +1,12 @@
-"""Two-step Gemini batching router with fallback and quota logging."""
+"""Gemini router with Decision 1 evaluator, generative fallback, pacing, and quota logging."""
 
 import asyncio
 import json
 import logging
 import random
 import re
+import time
+from collections import defaultdict
 from typing import Any
 
 from google import genai
@@ -17,6 +19,29 @@ from ..models import DigestEntry, NewsItem, SelectedItem
 logger = logging.getLogger(__name__)
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_monotonic = time.monotonic
+DECISION_API_VERSION = "v1beta"
+DECISION_DUP_THRESHOLD = 0.65
+_DECISION_SCORE_CRITERIA = (
+    "Skip: niche dev/CI/low-level",
+    "Low impact",
+    "Moderate interest",
+    "Strong product/UX/AI/tech story",
+    "Must-read major launch or breakthrough",
+)
+
+
+def is_decision_model(model: str) -> bool:
+    """Return True if the model uses the Gemini Decisions API instead of generate_content."""
+    return model.strip().lower().startswith("gemini-decision")
+
+
+def _answer_field(answer: Any, field: str, default: Any = None) -> Any:
+    if answer is None:
+        return default
+    if isinstance(answer, dict):
+        return answer.get(field, default)
+    return getattr(answer, field, default)
 
 
 def is_rate_limit_error(exc: Exception) -> bool:
@@ -64,12 +89,13 @@ def _extract_json(text: str) -> Any:
 
 
 class GeminiRouter:
-    """Executes 1-2 batched Gemini calls per digest with fallback support."""
+    """Executes batched Gemini calls (Decisions API + generative) with pacing and fallback."""
 
     def __init__(self, settings: Settings, db: BotDatabase) -> None:
         self.settings = settings
         self.db = db
         self.warnings: list[str] = []
+        self._last_request_at: float | None = None
         timeout_ms = max(5000, int(float(settings.gemini_timeout_seconds) * 1000))
         self._client = (
             genai.Client(
@@ -84,7 +110,7 @@ class GeminiRouter:
         seen: set[str] = set()
         ordered: list[str] = []
         for name in [primary, *self.settings.gemini_fallback_models]:
-            if name and name not in seen:
+            if name and name not in seen and not is_decision_model(name):
                 seen.add(name)
                 ordered.append(name)
         return ordered
@@ -94,6 +120,84 @@ class GeminiRouter:
         cap = max(base, float(self.settings.gemini_backoff_max_seconds))
         delay = min(cap, base * (2**attempt))
         return delay + random.uniform(0.0, min(2.0, base * 0.25))
+
+    async def _pace_request(self) -> None:
+        """Enforce minimum delay between consecutive outbound Gemini API requests."""
+        delay = max(0.0, float(self.settings.gemini_request_delay_seconds))
+        if delay <= 0.0 or self._last_request_at is None:
+            return
+        elapsed = _monotonic() - self._last_request_at
+        remaining = delay - elapsed
+        if remaining > 0.0:
+            logger.info("Pacing Gemini request: waiting %.1fs", remaining)
+            await asyncio.sleep(remaining)
+
+    async def _call_decisions(
+        self,
+        model: str,
+        input_payload: str,
+        questions: dict[str, Any],
+    ) -> Any:
+        if self._client is None:
+            raise RuntimeError("GOOGLE_API_KEY is not configured")
+
+        max_attempts = min(2, max(1, int(self.settings.gemini_max_attempts)))
+        last_exc: Exception | None = None
+
+        for attempt in range(max_attempts):
+            try:
+                await self._pace_request()
+                call_timeout = max(10.0, float(self.settings.gemini_timeout_seconds) + 5.0)
+                try:
+                    response = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._client.decisions.create,
+                            model=model,
+                            input=input_payload,
+                            questions=questions,
+                            api_version=DECISION_API_VERSION,
+                        ),
+                        timeout=call_timeout,
+                    )
+                finally:
+                    self._last_request_at = _monotonic()
+
+                self.db.record_llm_call(model)
+                usage = _answer_field(response, "usage")
+                total_tokens = _answer_field(usage, "total_input_tokens")
+                if total_tokens is not None:
+                    logger.info(
+                        "Decisions API %s ok: %d questions, %s input tokens",
+                        model,
+                        len(questions),
+                        total_tokens,
+                    )
+                return response
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "Gemini Decisions call failed on %s (attempt %d/%d): %s",
+                    model,
+                    attempt + 1,
+                    max_attempts,
+                    exc,
+                )
+                has_more = attempt + 1 < max_attempts
+                if has_more and is_transient_error(exc):
+                    delay = self._backoff_delay(attempt)
+                    logger.info(
+                        "Transient Decisions API failure on %s; retrying in %.1fs",
+                        model,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    if delay >= max(0.0, float(self.settings.gemini_request_delay_seconds)):
+                        self._last_request_at = None
+                else:
+                    break
+
+        assert last_exc is not None
+        raise last_exc
 
     async def _call_json(self, primary_model: str, system_prompt: str, user_prompt: str) -> tuple[Any, str]:
         if self._client is None:
@@ -109,20 +213,25 @@ class GeminiRouter:
             errors = []
             for model in candidates:
                 try:
+                    await self._pace_request()
                     call_timeout = max(10.0, float(self.settings.gemini_timeout_seconds) + 5.0)
-                    response = await asyncio.wait_for(
-                        asyncio.to_thread(
-                            self._client.models.generate_content,
-                            model=model,
-                            contents=user_prompt,
-                            config=types.GenerateContentConfig(
-                                system_instruction=system_prompt,
-                                temperature=0.2,
-                                response_mime_type="application/json",
+                    try:
+                        response = await asyncio.wait_for(
+                            asyncio.to_thread(
+                                self._client.models.generate_content,
+                                model=model,
+                                contents=user_prompt,
+                                config=types.GenerateContentConfig(
+                                    system_instruction=system_prompt,
+                                    temperature=0.2,
+                                    response_mime_type="application/json",
+                                ),
                             ),
-                        ),
-                        timeout=call_timeout,
-                    )
+                            timeout=call_timeout,
+                        )
+                    finally:
+                        self._last_request_at = _monotonic()
+
                     self.db.record_llm_call(model)
                     text = response.text or ""
                     parsed = _extract_json(text)
@@ -162,20 +271,203 @@ class GeminiRouter:
                     delay,
                 )
                 await asyncio.sleep(delay)
+                if delay >= max(0.0, float(self.settings.gemini_request_delay_seconds)):
+                    self._last_request_at = None
             else:
                 break
 
         raise GeminiAllModelsFailedError(errors)
 
-    async def select_top_items(
+    async def _select_with_decision_model(
         self,
+        decision_model: str,
         candidates: list[NewsItem],
         categories_cfg: dict[str, Any],
         top_n: int,
         recent_titles: list[str] | None = None,
         edition_focus: str = "",
     ) -> tuple[list[SelectedItem], str]:
-        """Step 1: pick top_n non-duplicate high-signal items from candidates."""
+        """Two-phase Decisions API evaluator: score all candidates, then classify & dedup shortlist."""
+        active_cats = {
+            cid: str(cfg.get("label") or cid)
+            for cid, cfg in categories_cfg.items()
+            if cfg.get("enabled", True)
+        }
+        if not active_cats:
+            active_cats = {"code": "WEB / PLATFORMS"}
+        default_cat = next(iter(active_cats))
+
+        compact_all = [
+            {
+                "id": idx,
+                "src": item.source_name,
+                "cat": item.category,
+                "score": item.score,
+                "title": item.title,
+                "snippet": item.snippet[:180],
+            }
+            for idx, item in enumerate(candidates)
+        ]
+        focus_line = f"Edition focus: {edition_focus}\n" if edition_focus else ""
+        phase1_input = (
+            "Editorial rubric for a UX/product marketer and tech generalist:\n"
+            "- Prioritize: AI products & major model launches, UX/UI research, product design, "
+            "tech marketing & growth, big tech strategy, consumer gadgets, accessible science/space.\n"
+            "- Skip: niche developer tooling, compilers, CI/testing internals, low-level exploits, "
+            "router hacks, and obscure CLI utilities without mainstream product impact.\n"
+            f"{focus_line}"
+            f"Candidates:\n{json.dumps(compact_all, ensure_ascii=False)}"
+        )
+        phase1_questions = {
+            f"s_{idx}": {
+                "type": "score",
+                "instructions": f"Rate relevance and impact of item id={idx} using the editorial rubric.",
+                "criteria": list(_DECISION_SCORE_CRITERIA),
+            }
+            for idx in range(len(candidates))
+        }
+
+        resp1 = await self._call_decisions(decision_model, phase1_input, phase1_questions)
+        answers1 = _answer_field(resp1, "answers", {}) or {}
+        if not answers1:
+            raise RuntimeError("Decisions API returned empty phase-1 answers")
+
+        scored: list[tuple[float, float, int, NewsItem]] = []
+        for idx, item in enumerate(candidates):
+            ans = answers1.get(f"s_{idx}")
+            raw_score = _answer_field(ans, "score", 0.0)
+            try:
+                d_score = float(raw_score)
+            except (TypeError, ValueError):
+                d_score = 0.0
+            scored.append((d_score, float(item.rank_score), idx, item))
+
+        scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        shortlist_limit = min(len(scored), max(top_n * 2, top_n + 10))
+        shortlist = scored[:shortlist_limit]
+
+        # Phase 2: assign category and detect semantic duplicates across shortlist + 72h history
+        shortlist_payload = [
+            {
+                "id": pos,
+                "src": item.source_name,
+                "cat": item.category,
+                "title": item.title,
+                "snippet": item.snippet[:180],
+            }
+            for pos, (_, _, _, item) in enumerate(shortlist)
+        ]
+        recent_slice = (recent_titles or [])[:25]
+        recent_block = (
+            f"Recently covered titles (last 72h):\n{json.dumps(recent_slice, ensure_ascii=False)}\n"
+            if recent_slice
+            else ""
+        )
+        phase2_input = (
+            f"{recent_block}"
+            f"Shortlist (ordered by editorial priority):\n"
+            f"{json.dumps(shortlist_payload, ensure_ascii=False)}"
+        )
+        phase2_questions: dict[str, Any] = {}
+        for pos in range(len(shortlist)):
+            phase2_questions[f"c_{pos}"] = {
+                "type": "choice",
+                "instructions": f"Pick the single best category for item id={pos}.",
+                "criteria": active_cats,
+            }
+            if pos > 0 or recent_slice:
+                dup_scope = (
+                    f"an earlier item (id < {pos}) in Shortlist or any title in Recently covered titles"
+                    if pos > 0 and recent_slice
+                    else (
+                        f"an earlier item (id < {pos}) in Shortlist"
+                        if pos > 0
+                        else "any title in Recently covered titles"
+                    )
+                )
+                phase2_questions[f"d_{pos}"] = {
+                    "type": "noul",
+                    "instructions": f"Does item id={pos} cover the exact same news event as {dup_scope}?",
+                }
+
+        resp2 = await self._call_decisions(decision_model, phase2_input, phase2_questions)
+        answers2 = _answer_field(resp2, "answers", {}) or {}
+
+        evaluated: list[tuple[float, float, NewsItem, str]] = []
+        for pos, (d_score, _, _, item) in enumerate(shortlist):
+            cat_ans = answers2.get(f"c_{pos}")
+            chosen_cat = str(_answer_field(cat_ans, "choice", "") or item.category)
+            if chosen_cat not in active_cats:
+                chosen_cat = item.category if item.category in active_cats else default_cat
+
+            dup_ans = answers2.get(f"d_{pos}")
+            raw_dup = _answer_field(dup_ans, "noul", 0.0) if dup_ans is not None else 0.0
+            try:
+                dup_prob = float(raw_dup)
+            except (TypeError, ValueError):
+                dup_prob = 0.0
+            evaluated.append((d_score, dup_prob, item, chosen_cat))
+
+        non_dups = [row for row in evaluated if row[1] < DECISION_DUP_THRESHOLD]
+        pool = non_dups if len(non_dups) >= min(3, len(evaluated)) else sorted(
+            evaluated, key=lambda r: (r[1] >= DECISION_DUP_THRESHOLD, -r[0])
+        )
+
+        max_per_src = max(1, int(self.settings.max_items_per_source))
+        cat_soft_cap = max(3, (top_n + len(active_cats) - 1) // len(active_cats) + 1)
+        selected: list[SelectedItem] = []
+        selected_uids: set[str] = set()
+        src_counts: dict[str, int] = defaultdict(int)
+        cat_counts: dict[str, int] = defaultdict(int)
+
+        # Pass 1: enforce both source cap and soft category balance
+        for d_score, _, item, chosen_cat in pool:
+            if len(selected) >= top_n:
+                break
+            if src_counts[item.source_name] >= max_per_src:
+                continue
+            if cat_counts[chosen_cat] >= cat_soft_cap:
+                continue
+            selected.append(
+                SelectedItem(
+                    uid=item.uid,
+                    category=chosen_cat,
+                    reason=f"decision_score={d_score:.2f}",
+                )
+            )
+            selected_uids.add(item.uid)
+            src_counts[item.source_name] += 1
+            cat_counts[chosen_cat] += 1
+
+        # Pass 2: fill any remaining slots by highest score while still respecting source cap
+        if len(selected) < top_n:
+            for d_score, _, item, chosen_cat in pool:
+                if len(selected) >= top_n:
+                    break
+                if item.uid in selected_uids or src_counts[item.source_name] >= max_per_src:
+                    continue
+                selected.append(
+                    SelectedItem(
+                        uid=item.uid,
+                        category=chosen_cat,
+                        reason=f"decision_score={d_score:.2f}",
+                    )
+                )
+                selected_uids.add(item.uid)
+                src_counts[item.source_name] += 1
+
+        return selected[:top_n], decision_model
+
+    async def _select_with_generative_model(
+        self,
+        primary_model: str,
+        candidates: list[NewsItem],
+        categories_cfg: dict[str, Any],
+        top_n: int,
+        recent_titles: list[str] | None = None,
+        edition_focus: str = "",
+    ) -> tuple[list[SelectedItem], str]:
+        """Generative JSON fallback selector for Step 1."""
         cat_desc = ", ".join(
             f"{cid} ({cfg['label']})"
             for cid, cfg in categories_cfg.items()
@@ -221,9 +513,7 @@ class GeminiRouter:
             + json.dumps(compact_list, ensure_ascii=False)
         )
 
-        data, used_model = await self._call_json(
-            self.settings.gemini_filter_model, system_prompt, user_prompt
-        )
+        data, used_model = await self._call_json(primary_model, system_prompt, user_prompt)
         raw_selected = data.get("selected", []) if isinstance(data, dict) else []
         valid_uids = {item.uid for item in candidates}
         selected: list[SelectedItem] = []
@@ -240,6 +530,75 @@ class GeminiRouter:
                     )
                 )
         return selected[:top_n], used_model
+
+    async def select_top_items(
+        self,
+        candidates: list[NewsItem],
+        categories_cfg: dict[str, Any],
+        top_n: int,
+        recent_titles: list[str] | None = None,
+        edition_focus: str = "",
+    ) -> tuple[list[SelectedItem], str]:
+        """Step 1: pick top_n non-duplicate high-signal items (Decision 1 with generative fallback)."""
+        if not candidates:
+            return [], self.settings.gemini_filter_model
+
+        filter_model = self.settings.gemini_filter_model
+        if is_decision_model(filter_model):
+            try:
+                selected, used_model = await self._select_with_decision_model(
+                    filter_model,
+                    candidates,
+                    categories_cfg=categories_cfg,
+                    top_n=top_n,
+                    recent_titles=recent_titles,
+                    edition_focus=edition_focus,
+                )
+                if selected:
+                    return selected, used_model
+                raise RuntimeError("Decisions API produced empty selection")
+            except Exception as exc:
+                logger.warning(
+                    "Decision model %s failed (%s); falling back to generative filter models",
+                    filter_model,
+                    exc,
+                )
+                gen_candidates = [
+                    m for m in self.settings.gemini_fallback_models if not is_decision_model(m)
+                ]
+                fallback_primary = (
+                    gen_candidates[0] if gen_candidates else self.settings.gemini_summary_model
+                )
+                selected, used_model = await self._select_with_generative_model(
+                    fallback_primary,
+                    candidates,
+                    categories_cfg=categories_cfg,
+                    top_n=top_n,
+                    recent_titles=recent_titles,
+                    edition_focus=edition_focus,
+                )
+                if is_rate_limit_error(exc):
+                    self.warnings.append(
+                        f"{filter_model}: упор в лимит (429), использован fallback -> {used_model}"
+                    )
+                elif is_transient_error(exc):
+                    self.warnings.append(
+                        f"{filter_model}: перегрузка (503/5xx), использован fallback -> {used_model}"
+                    )
+                else:
+                    self.warnings.append(
+                        f"{filter_model}: ошибка отбора, использован fallback -> {used_model}"
+                    )
+                return selected, used_model
+
+        return await self._select_with_generative_model(
+            filter_model,
+            candidates,
+            categories_cfg=categories_cfg,
+            top_n=top_n,
+            recent_titles=recent_titles,
+            edition_focus=edition_focus,
+        )
 
     async def summarize_digest(
         self,

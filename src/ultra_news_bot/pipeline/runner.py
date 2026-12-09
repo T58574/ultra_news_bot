@@ -83,18 +83,11 @@ async def run_digest_pipeline(
 
         now_local = datetime.now(ZoneInfo(settings.timezone))
         now = now_local.astimezone(timezone.utc)
-        if now_local.hour < 15:
-            edition_label = "MORNING // LAUNCHES & AI"
-            edition_focus = (
-                "Morning edition: prioritize fresh product launches, AI releases, "
-                "Big Tech moves, and market news."
-            )
-        else:
-            edition_label = "EVENING // UX & DEEP DIVES"
-            edition_focus = (
-                "Evening edition: prioritize UX/UI research, product case studies, "
-                "marketing insights, gadgets, and science."
-            )
+        edition_label = "DAILY // TECH, AI & UX"
+        edition_focus = (
+            "Daily edition (full 24h US/global news cycle): balance major AI & product launches, "
+            "Big Tech & marketing strategy, UX/UI research, standout gadgets, and accessible science."
+        )
 
         if not candidates:
             messages = render_digest_messages(

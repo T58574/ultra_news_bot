@@ -10,10 +10,11 @@ from ultra_news_bot.bot.app import run_once
 from ultra_news_bot.bot.telegram import send_digest_to_chat
 from ultra_news_bot.config import Settings
 from ultra_news_bot.db import BotDatabase
-from ultra_news_bot.models import DigestPayload
+from ultra_news_bot.models import DigestPayload, NewsItem
 from ultra_news_bot.pipeline.llm import (
     GeminiAllModelsFailedError,
     GeminiRouter,
+    is_decision_model,
     is_rate_limit_error,
     is_transient_error,
 )
@@ -33,6 +34,7 @@ async def test_gemini_router_records_rate_limit_warning_on_fallback(tmp_path: Pa
         GOOGLE_API_KEY="test-key",
         GEMINI_FILTER_MODEL="gemini-3.1-flash-lite",
         GEMINI_FALLBACK_MODELS="gemini-3.5-flash-lite,gemini-3.5-flash",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
         _env_file=None,
     )
     db = BotDatabase(tmp_path / "bot.db")
@@ -66,6 +68,7 @@ async def test_gemini_router_falls_back_across_tiers_on_503(tmp_path: Path) -> N
         GOOGLE_API_KEY="test-key",
         GEMINI_FILTER_MODEL="gemini-3.1-flash-lite",
         GEMINI_FALLBACK_MODELS="gemini-3.5-flash-lite,gemini-3.5-flash,gemini-2.5-flash",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
         _env_file=None,
     )
     db = BotDatabase(tmp_path / "bot.db")
@@ -98,6 +101,7 @@ async def test_gemini_router_exponential_backoff_on_503_then_succeeds(tmp_path: 
         GOOGLE_API_KEY="test-key",
         GEMINI_FILTER_MODEL="gemini-3.1-flash-lite",
         GEMINI_FALLBACK_MODELS="gemini-3.5-flash",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
         GEMINI_MAX_ATTEMPTS=4,
         GEMINI_BACKOFF_BASE_SECONDS=10.0,
         GEMINI_BACKOFF_MAX_SECONDS=90.0,
@@ -136,6 +140,7 @@ async def test_gemini_router_raises_rate_limit_error_when_all_fail(tmp_path: Pat
         GOOGLE_API_KEY="test-key",
         GEMINI_FILTER_MODEL="gemini-3.1-flash-lite",
         GEMINI_FALLBACK_MODELS="gemini-3.5-flash-lite",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
         GEMINI_MAX_ATTEMPTS=3,
         _env_file=None,
     )
@@ -237,3 +242,149 @@ def test_cover_image_filter_and_timeout_is_transient() -> None:
     assert is_telegram_compatible_image("https://example.com/icon.svg") is False
     assert is_telegram_compatible_image(None) is False
     assert is_transient_error(TimeoutError("request timed out")) is True
+    assert is_decision_model("gemini-decision-1") is True
+    assert is_decision_model("gemini-3.8-flash") is False
+
+
+def _sample_items() -> list[NewsItem]:
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    return [
+        NewsItem(
+            uid="item:0",
+            title="Figma launches AI prototyping",
+            url="https://theverge.com/figma-ai",
+            source_name="The Verge",
+            source_kind="rss",
+            category="tech_biz",
+            published_at=now,
+            snippet="Interactive AI layout prototyping for UX teams.",
+        ),
+        NewsItem(
+            uid="item:1",
+            title="LLVM RISC-V register allocator patch",
+            url="https://news.ycombinator.com/llvm",
+            source_name="Hacker News",
+            source_kind="hn",
+            category="code",
+            published_at=now,
+            snippet="Compiler backend fix.",
+        ),
+        NewsItem(
+            uid="item:2",
+            title="Figma unveils AI prototyping suite",
+            url="https://techcrunch.com/figma-ai",
+            source_name="TechCrunch",
+            source_kind="rss",
+            category="tech_biz",
+            published_at=now,
+            snippet="Duplicate coverage of Figma AI launch.",
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_decision_model_selects_dedups_and_paces_requests(tmp_path: Path) -> None:
+    settings = Settings(
+        GOOGLE_API_KEY="test-key",
+        GEMINI_FILTER_MODEL="gemini-decision-1",
+        GEMINI_FALLBACK_MODELS="gemini-3.8-flash",
+        GEMINI_REQUEST_DELAY_SECONDS=8.0,
+        _env_file=None,
+    )
+    db = BotDatabase(tmp_path / "bot.db")
+    router = GeminiRouter(settings, db)
+    cats = {
+        "ai": {"label": "AI / PRODUCTS", "enabled": True},
+        "ux_product": {"label": "UX / DESIGN / PRODUCT", "enabled": True},
+        "code": {"label": "WEB / PLATFORMS", "enabled": True},
+    }
+
+    calls: list[dict[str, object]] = []
+
+    def fake_decisions_create(*, model: str, input: str, questions: dict, api_version: str) -> MagicMock:
+        calls.append({"model": model, "api_version": api_version, "questions": questions})
+        resp = MagicMock()
+        resp.usage = {"total_input_tokens": 500}
+        if len(calls) == 1:
+            # Phase 1: score each candidate
+            resp.answers = {
+                "s_0": {"score": 3.7},
+                "s_1": {"score": 0.2},
+                "s_2": {"score": 3.5},
+            }
+        else:
+            # Phase 2: shortlist order is [item:0 (pos 0), item:2 (pos 1), item:1 (pos 2)]
+            resp.answers = {
+                "c_0": {"choice": "ux_product"},
+                "c_1": {"choice": "ux_product"},
+                "d_1": {"noul": 0.96},  # duplicate of pos 0
+                "c_2": {"choice": "code"},
+                "d_2": {"noul": 0.03},
+            }
+        return resp
+
+    router._client = MagicMock()
+    router._client.decisions.create = fake_decisions_create
+
+    sleep_mock = AsyncMock()
+    with patch("ultra_news_bot.pipeline.llm.asyncio.sleep", new=sleep_mock):
+        with patch("ultra_news_bot.pipeline.llm._monotonic", side_effect=[100.0, 101.0, 109.0]):
+            selected, used_model = await router.select_top_items(
+                _sample_items(),
+                categories_cfg=cats,
+                top_n=2,
+            )
+
+    assert used_model == "gemini-decision-1"
+    assert len(calls) == 2
+    assert all(c["api_version"] == "v1beta" for c in calls)
+    # Duplicate item:2 filtered out; item:0 reclassified to ux_product
+    assert [s.uid for s in selected] == ["item:0", "item:1"]
+    assert selected[0].category == "ux_product"
+    # Pacing waited remaining 7.0s between Phase 1 (ended at 100.0) and Phase 2 (started at 101.0)
+    assert sleep_mock.await_count == 1
+    assert sleep_mock.await_args_list[0].args[0] == pytest.approx(7.0)
+
+
+@pytest.mark.asyncio
+async def test_decision_model_falls_back_to_generative_on_rate_limit(tmp_path: Path) -> None:
+    settings = Settings(
+        GOOGLE_API_KEY="test-key",
+        GEMINI_FILTER_MODEL="gemini-decision-1",
+        GEMINI_FALLBACK_MODELS="gemini-3.8-flash,gemini-3.5-flash-lite",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
+        GEMINI_MAX_ATTEMPTS=2,
+        GEMINI_BACKOFF_BASE_SECONDS=1.0,
+        _env_file=None,
+    )
+    db = BotDatabase(tmp_path / "bot.db")
+    router = GeminiRouter(settings, db)
+    cats = {"ux_product": {"label": "UX / DESIGN / PRODUCT", "enabled": True}}
+
+    def failing_decisions(**kwargs: object) -> MagicMock:
+        raise RuntimeError("429 RESOURCE_EXHAUSTED: free tier limit")
+
+    gen_models: list[str] = []
+
+    def fake_generate_content(*, model: str, **kwargs: object) -> MagicMock:
+        gen_models.append(model)
+        resp = MagicMock()
+        resp.text = '{"selected": [{"uid": "item:0", "category": "ux_product", "reason": "top"}]}'
+        return resp
+
+    router._client = MagicMock()
+    router._client.decisions.create = failing_decisions
+    router._client.models.generate_content = fake_generate_content
+
+    sleep_mock = AsyncMock()
+    with patch("ultra_news_bot.pipeline.llm.asyncio.sleep", new=sleep_mock):
+        selected, used_model = await router.select_top_items(
+            _sample_items(),
+            categories_cfg=cats,
+            top_n=2,
+        )
+
+    assert used_model == "gemini-3.8-flash"
+    assert gen_models == ["gemini-3.8-flash"]
+    assert [s.uid for s in selected] == ["item:0"]
+    assert any("gemini-decision-1" in w and "429" in w for w in router.warnings)

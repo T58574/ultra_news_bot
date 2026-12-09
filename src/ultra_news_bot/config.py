@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     google_api_key: str = Field(default="", alias="GOOGLE_API_KEY")
     gemini_filter_model: str = Field(
-        default="gemini-3.8-flash", alias="GEMINI_FILTER_MODEL"
+        default="gemini-decision-1", alias="GEMINI_FILTER_MODEL"
     )
     gemini_summary_model: str = Field(
         default="gemini-4-hydrogen", alias="GEMINI_SUMMARY_MODEL"
@@ -32,18 +32,23 @@ class Settings(BaseSettings):
         default="gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite",
         alias="GEMINI_FALLBACK_MODELS",
     )
+    gemini_request_delay_seconds: float = Field(
+        default=8.0, alias="GEMINI_REQUEST_DELAY_SECONDS"
+    )
     gemini_max_attempts: int = Field(default=5, alias="GEMINI_MAX_ATTEMPTS")
-    gemini_backoff_base_seconds: float = Field(default=10.0, alias="GEMINI_BACKOFF_BASE_SECONDS")
-    gemini_backoff_max_seconds: float = Field(default=90.0, alias="GEMINI_BACKOFF_MAX_SECONDS")
+    gemini_backoff_base_seconds: float = Field(default=15.0, alias="GEMINI_BACKOFF_BASE_SECONDS")
+    gemini_backoff_max_seconds: float = Field(default=120.0, alias="GEMINI_BACKOFF_MAX_SECONDS")
     gemini_timeout_seconds: float = Field(default=60.0, alias="GEMINI_TIMEOUT_SECONDS")
 
     github_token: str = Field(default="", alias="GITHUB_TOKEN")
 
     timezone: str = Field(default="Europe/Moscow", alias="TIMEZONE")
-    morning_digest_time: str = Field(default="09:00", alias="MORNING_DIGEST_TIME")
-    evening_digest_time: str = Field(default="20:00", alias="EVENING_DIGEST_TIME")
+    digest_schedule_timezone: str = Field(
+        default="America/Los_Angeles", alias="DIGEST_SCHEDULE_TIMEZONE"
+    )
+    daily_digest_time: str = Field(default="23:00", alias="DAILY_DIGEST_TIME")
 
-    lookback_hours: int = Field(default=16, alias="LOOKBACK_HOURS")
+    lookback_hours: int = Field(default=28, alias="LOOKBACK_HOURS")
     max_candidates_for_llm: int = Field(default=70, alias="MAX_CANDIDATES_FOR_LLM")
     max_items_per_source: int = Field(default=3, alias="MAX_ITEMS_PER_SOURCE")
     top_items_to_summarize: int = Field(default=12, alias="TOP_ITEMS_TO_SUMMARIZE")

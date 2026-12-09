@@ -1,18 +1,18 @@
 # Ultra News Bot
 
-Персональный one-shot генератор утренних и вечерних Telegram-дайджестов из Hacker News, Reddit, GitHub и RSS/Atom в нетраннерском формате.
+Персональный one-shot генератор ежедневного Telegram-дайджеста (раз в день в `23:00 America/Los_Angeles`, это `10:00 МСК` зимой / `09:00 МСК` летом) и воскресных итогов недели из Hacker News, Reddit, GitHub и RSS/Atom в нетраннерском формате.
 
 Работает по расписанию через `systemd timer` (0 МБ ОЗУ в простое, отправка напрямую в Telegram Bot API через `httpx` без `aiogram`).
 
 ## Архитектура под Free Tier Gemini
 
-Пайплайн делает **всего 2 LLM-запроса** за один дайджест:
-1. Алгоритмический отсев дублей (URL + заголовок) и локальный скоринг оставляют топ-70 кандидатов.
-2. **Шаг 1 (`gemini-3.1-flash-lite`)** — одним батчем выбирает 10–12 главных новостей и склеивает пересекающиеся темы.
+Пайплайн работает на Free Tier Gemini API с паузой между запросами (`GEMINI_REQUEST_DELAY_SECONDS`, по умолчанию 8 сек):
+1. Алгоритмический отсев дублей (URL + заголовок) и локальный скоринг оставляют топ-70 кандидатов за последние `LOOKBACK_HOURS` (по умолчанию 28 часов).
+2. **Шаг 1 (`gemini-decision-1` через Decisions API)** — в две лёгкие фазы оценивает кандидатов по рубрике (`score`), классифицирует шортлист (`choice`) и отсекает семантические дубли (`noul`, включая историю за 72ч). При ошибке, `429` или `503` автоматически переключается на генеративный fallback из `GEMINI_FALLBACK_MODELS`.
 3. Локальная докачка полных текстов и `og:image` через `trafilatura` и `BeautifulSoup`.
-4. **Шаг 2 (`gemini-3.5-flash-lite`)** — одним запросом пишет сводку на русском в Telegram HTML-формате.
+4. **Шаг 2 (`gemini-4-hydrogen`)** — одним запросом пишет сводку на русском в Telegram HTML-формате.
 
-При `503 UNAVAILABLE` или `429 RESOURCE_EXHAUSTED` роутер переключается по цепочке `GEMINI_FALLBACK_MODELS` (включая обычные `flash`-модели и предыдущее поколение `2.5`) и повторяет попытки с экспоненциальным backoff (`GEMINI_MAX_ATTEMPTS`, `GEMINI_BACKOFF_BASE_SECONDS`, `GEMINI_BACKOFF_MAX_SECONDS`).
+При `503 UNAVAILABLE` или `429 RESOURCE_EXHAUSTED` роутер переключается по цепочке `GEMINI_FALLBACK_MODELS` и повторяет попытки с экспоненциальным backoff (`GEMINI_MAX_ATTEMPTS`, `GEMINI_BACKOFF_BASE_SECONDS`, `GEMINI_BACKOFF_MAX_SECONDS`).
 
 ## Быстрый старт
 
