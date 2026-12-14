@@ -67,17 +67,23 @@ async def run_once(
             else await run_digest_pipeline(settings, db, dry_run=dry_run)
         )
         if dry_run:
+            if payload.cover_caption:
+                print(
+                    f"\n=== DRY RUN COVER ({len(payload.cover_image_bytes or b'')} bytes, "
+                    f"caption {len(payload.cover_caption)} chars) ==="
+                )
+                print(payload.cover_caption)
             for idx, msg in enumerate(payload.rendered_messages, start=1):
                 print(f"\n=== DRY RUN MESSAGE {idx}/{len(payload.rendered_messages)} ({len(msg)} chars) ===")
                 print(msg)
             logger.info(
-                "Dry-run %s completed (scanned=%d, selected=%d, models=%s/%s, cover=%s)",
+                "Dry-run %s completed (scanned=%d, selected=%d, models=%s/%s, cover_bytes=%d)",
                 mode_label,
                 payload.total_scanned,
                 len(payload.entries),
                 payload.model_filter,
                 payload.model_summary,
-                payload.cover_image_url,
+                len(payload.cover_image_bytes or b""),
             )
             return True
 
@@ -86,7 +92,9 @@ async def run_once(
             telegram,
             target_chat_id,
             payload.rendered_messages,
-            payload.cover_image_url,
+            cover_image_url=payload.cover_image_url,
+            cover_image_bytes=payload.cover_image_bytes,
+            cover_caption=payload.cover_caption or None,
         )
         if payload.warnings:
             warn_text = "\n".join(f"• {w}" for w in payload.warnings)

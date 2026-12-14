@@ -14,8 +14,9 @@ from ..config import Settings, load_sources_config
 from ..db import BotDatabase
 from ..models import DigestPayload, NewsItem
 from ..scrapers import fetch_github, fetch_hackernews, fetch_reddit, fetch_rss_feeds
+from .cover import build_daily_cover
 from .extractor import enrich_selected_items
-from .formatter import render_digest_messages, render_weekly_messages
+from .formatter import render_cover_caption, render_digest_messages, render_weekly_messages
 from .llm import GeminiRouter
 from .ranker import deduplicate_and_rank, normalize_url
 
@@ -54,8 +55,9 @@ async def run_digest_pipeline(
             fetch_hackernews(
                 client,
                 since=since,
-                limit=int(hn_cfg.get("limit", 40)),
-                min_score=int(hn_cfg.get("min_score", 50)),
+                limit=int(hn_cfg.get("limit", 20)),
+                min_score=int(hn_cfg.get("min_score", 150)),
+                default_category=str(hn_cfg.get("default_category") or "ai_tech"),
             )
             if hn_cfg.get("enabled", True)
             else asyncio.sleep(0, result=[])
@@ -83,11 +85,17 @@ async def run_digest_pipeline(
 
         now_local = datetime.now(ZoneInfo(settings.timezone))
         now = now_local.astimezone(timezone.utc)
-        edition_label = "DAILY // TECH, AI & UX"
+        edition_label = "DAILY // WORLD, BIO, SCIENCE & AI"
         edition_focus = (
-            "Daily edition (full 24h US/global news cycle): balance major AI & product launches, "
-            "Big Tech & marketing strategy, UX/UI research, standout gadgets, and accessible science."
+            "Daily global briefing (global & European perspective): balance major world events & macroeconomics, "
+            "biology/botany/nature discoveries, space & fundamental science, and AI/robotics breakthroughs."
         )
+
+        cover_image_bytes: bytes | None = None
+        try:
+            cover_image_bytes = await build_daily_cover(client, now_local)
+        except Exception as exc:
+            logger.warning("Daily cover generation failed: %s", exc)
 
         if not candidates:
             messages = render_digest_messages(
@@ -106,6 +114,8 @@ async def run_digest_pipeline(
                 candidates_sent=0,
                 model_filter=settings.gemini_filter_model,
                 model_summary=settings.gemini_summary_model,
+                cover_image_bytes=cover_image_bytes,
+                cover_caption=render_cover_caption("", now_local, entries_count=0),
                 rendered_messages=messages,
             )
 
@@ -135,10 +145,7 @@ async def run_digest_pipeline(
         await enrich_selected_items(client, selected_items)
         entries, used_summary_model, tldr = await router.summarize_digest(selected_items)
 
-        cover_image_url = next(
-            (e.image_url for e in entries if is_telegram_compatible_image(e.image_url)),
-            None,
-        )
+        cover_caption = render_cover_caption(tldr, now_local, entries_count=len(entries))
         messages = render_digest_messages(
             entries=entries,
             categories_cfg=categories_cfg,
@@ -155,8 +162,8 @@ async def run_digest_pipeline(
             db.mark_seen([(normalize_url(item.url), item.title) for item in selected_items])
             db.save_digest(
                 created_at=now,
-                cover_image_url=cover_image_url,
-                messages=messages,
+                cover_image_url=None,
+                messages=[cover_caption, *messages] if cover_caption else messages,
                 total_scanned=len(all_items),
                 selected_count=len(entries),
             )
@@ -167,7 +174,9 @@ async def run_digest_pipeline(
             candidates_sent=len(candidates),
             model_filter=used_filter_model,
             model_summary=used_summary_model,
-            cover_image_url=cover_image_url,
+            cover_image_url=None,
+            cover_image_bytes=cover_image_bytes,
+            cover_caption=cover_caption,
             entries=entries,
             rendered_messages=messages,
             warnings=router.warnings,

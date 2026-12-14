@@ -61,10 +61,33 @@ class TelegramClient:
     async def send_photo(
         self,
         chat_id: int | str,
-        photo: str,
+        photo: str | bytes,
         caption: Optional[str] = None,
         parse_mode: str = "HTML",
+        filename: str = "cover.jpg",
     ) -> dict[str, Any]:
+        if isinstance(photo, (bytes, bytearray)):
+            data: dict[str, Any] = {
+                "chat_id": str(chat_id),
+                "parse_mode": parse_mode,
+            }
+            if caption:
+                data["caption"] = caption
+            resp = await self._client.post(
+                f"{self._base_url}/sendPhoto",
+                data=data,
+                files={"photo": (filename, bytes(photo), "image/jpeg")},
+            )
+            try:
+                body = resp.json()
+            except Exception as exc:
+                resp.raise_for_status()
+                raise TelegramAPIError("Telegram sendPhoto: invalid JSON response") from exc
+            if resp.status_code >= 400 or not body.get("ok"):
+                desc = body.get("description") or resp.text[:300]
+                raise TelegramAPIError(f"Telegram sendPhoto failed ({resp.status_code}): {desc}")
+            return body
+
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "photo": photo,
@@ -80,18 +103,35 @@ async def send_digest_to_chat(
     chat_id: int | str,
     messages: list[str],
     cover_image_url: Optional[str] = None,
+    cover_image_bytes: Optional[bytes] = None,
+    cover_caption: Optional[str] = None,
 ) -> None:
-    """Deliver cover photo (if any) and formatted HTML chunks to Telegram."""
-    if cover_image_url:
+    """Deliver standalone cover card (bytes or URL) and per-rubric HTML messages."""
+    photo_source: Optional[str | bytes] = cover_image_bytes or cover_image_url
+    if photo_source:
         try:
             await telegram.send_photo(
                 chat_id=chat_id,
-                photo=cover_image_url,
-                caption="<code>⚡ [ NETRUNNER // VISUAL_FEED ]</code>",
+                photo=photo_source,
+                caption=cover_caption or None,
                 parse_mode="HTML",
             )
         except Exception as exc:
-            logger.warning("Cover photo skipped (%s): %s", cover_image_url, exc)
+            logger.warning("Cover photo skipped: %s", exc)
+            if cover_caption:
+                await telegram.send_message(
+                    chat_id=chat_id,
+                    text=cover_caption,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
+    elif cover_caption:
+        await telegram.send_message(
+            chat_id=chat_id,
+            text=cover_caption,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
 
     for chunk in messages:
         await telegram.send_message(

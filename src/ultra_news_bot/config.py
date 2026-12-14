@@ -50,8 +50,8 @@ class Settings(BaseSettings):
 
     lookback_hours: int = Field(default=28, alias="LOOKBACK_HOURS")
     max_candidates_for_llm: int = Field(default=70, alias="MAX_CANDIDATES_FOR_LLM")
-    max_items_per_source: int = Field(default=3, alias="MAX_ITEMS_PER_SOURCE")
-    top_items_to_summarize: int = Field(default=12, alias="TOP_ITEMS_TO_SUMMARIZE")
+    max_items_per_source: int = Field(default=2, alias="MAX_ITEMS_PER_SOURCE")
+    top_items_to_summarize: int = Field(default=10, alias="TOP_ITEMS_TO_SUMMARIZE")
     http_timeout_seconds: float = Field(default=20.0, alias="HTTP_TIMEOUT_SECONDS")
 
     sources_path: Path = Field(default=Path("config/sources.json"), alias="SOURCES_PATH")

@@ -1,185 +1,246 @@
 {
   "categories": {
-    "ai": {
-      "label": "AI / PRODUCTS",
-      "emoji": "🤖",
+    "world_econ": {
+      "label": "Мир и экономика",
+      "emoji": "🌍",
       "enabled": true,
-      "keywords": ["gemini", "gpt", "claude", "openai", "anthropic", "google", "ai", "agent", "model", "assistant", "multimodal", "chatbot"]
+      "keywords": [
+        "economy",
+        "inflation",
+        "central bank",
+        "fed",
+        "ecb",
+        "gdp",
+        "tariff",
+        "trade",
+        "oil",
+        "energy",
+        "europe",
+        "eu",
+        "nato",
+        "china",
+        "geopolitics",
+        "sanctions",
+        "election",
+        "summit",
+        "treaty",
+        "market",
+        "recession",
+        "debt",
+        "climate",
+        "global",
+        "currency",
+        "export"
+      ]
     },
-    "ux_product": {
-      "label": "UX / DESIGN / PRODUCT",
-      "emoji": "🎨",
+    "bio_nature": {
+      "label": "Биология и ботаника",
+      "emoji": "🌿",
       "enabled": true,
-      "keywords": ["ux", "ui", "design", "product", "research", "usability", "onboarding", "conversion", "retention", "figma", "interface", "user", "launch"]
-    },
-    "tech_biz": {
-      "label": "BIG TECH / MARKETING",
-      "emoji": "📈",
-      "enabled": true,
-      "keywords": ["apple", "meta", "microsoft", "amazon", "startup", "growth", "marketing", "monetization", "pricing", "subscription", "market", "tiktok", "youtube", "ad"]
-    },
-    "code": {
-      "label": "WEB / PLATFORMS",
-      "emoji": "🌐",
-      "enabled": true,
-      "keywords": ["web", "browser", "chrome", "ios", "android", "app", "platform", "update", "feature", "social", "search"]
-    },
-    "hardware": {
-      "label": "GADGETS / DEVICES",
-      "emoji": "📱",
-      "enabled": true,
-      "keywords": ["iphone", "pixel", "mac", "vr", "ar", "wearable", "robot", "drone", "camera", "device", "glasses", "smart"]
+      "keywords": [
+        "plant",
+        "botany",
+        "biology",
+        "species",
+        "forest",
+        "tree",
+        "fungi",
+        "mushroom",
+        "microbiome",
+        "dna",
+        "gene",
+        "crispr",
+        "evolution",
+        "ecology",
+        "ecosystem",
+        "ocean",
+        "coral",
+        "insect",
+        "wildlife",
+        "photosynthesis",
+        "crop",
+        "soil",
+        "cell",
+        "brain",
+        "neuroscience",
+        "medicine",
+        "vaccine",
+        "longevity",
+        "flower",
+        "seed",
+        "flora",
+        "animal"
+      ]
     },
     "space_sci": {
-      "label": "SPACE / SCIENCE",
+      "label": "Космос и наука",
       "emoji": "🛰",
       "enabled": true,
-      "keywords": ["spacex", "starship", "nasa", "esa", "orbit", "quantum", "fusion", "physics", "jwst", "telescope", "mars", "rocket"]
+      "keywords": [
+        "spacex",
+        "starship",
+        "nasa",
+        "esa",
+        "orbit",
+        "quantum",
+        "fusion",
+        "physics",
+        "jwst",
+        "telescope",
+        "mars",
+        "moon",
+        "rocket",
+        "astronomy",
+        "galaxy",
+        "exoplanet",
+        "satellite",
+        "superconductor",
+        "particle",
+        "math",
+        "battery",
+        "reactor"
+      ]
     },
-    "sec": {
-      "label": "PRIVACY / SECURITY",
-      "emoji": "🛡",
-      "enabled": false,
-      "keywords": ["privacy", "breach", "scam", "phishing", "deepfake", "regulation", "gdpr", "antitrust"]
+    "ai_tech": {
+      "label": "ИИ, роботы и технологии",
+      "emoji": "🤖",
+      "enabled": true,
+      "keywords": [
+        "ai",
+        "llm",
+        "gpt",
+        "claude",
+        "gemini",
+        "openai",
+        "anthropic",
+        "deepmind",
+        "agent",
+        "model",
+        "robot",
+        "robotics",
+        "humanoid",
+        "autonomous",
+        "drone",
+        "chip",
+        "gpu",
+        "semiconductor",
+        "neural",
+        "open-weight",
+        "inference",
+        "compute",
+        "bci",
+        "physical ai"
+      ]
     }
   },
   "hackernews": {
     "enabled": true,
-    "limit": 25,
-    "min_score": 120
+    "limit": 20,
+    "min_score": 150,
+    "default_category": "ai_tech"
   },
   "reddit": {
     "enabled": false,
     "min_score": 40,
     "limit_per_sub": 12,
-    "subreddits": [
-      {"name": "artificial", "category": "ai", "enabled": true},
-      {"name": "UXDesign", "category": "ux_product", "enabled": true},
-      {"name": "ProductManagement", "category": "ux_product", "enabled": true},
-      {"name": "marketing", "category": "tech_biz", "enabled": true},
-      {"name": "technology", "category": "tech_biz", "enabled": true},
-      {"name": "gadgets", "category": "hardware", "enabled": true},
-      {"name": "space", "category": "space_sci", "enabled": true},
-      {"name": "science", "category": "space_sci", "enabled": true},
-      {"name": "LocalLLaMA", "category": "ai", "enabled": false},
-      {"name": "MachineLearning", "category": "ai", "enabled": false},
-      {"name": "programming", "category": "code", "enabled": false},
-      {"name": "devops", "category": "code", "enabled": false},
-      {"name": "netsec", "category": "sec", "enabled": false},
-      {"name": "hardware", "category": "hardware", "enabled": false}
-    ]
+    "subreddits": []
   },
   "github": {
     "enabled": false,
     "min_stars": 80,
     "limit": 15,
-    "queries": [
-      "topic:llm created:>={since_date}",
-      "topic:ai-agents created:>={since_date}",
-      "stars:>150 created:>={since_date}"
-    ]
+    "queries": []
   },
   "rss": [
     {
-      "name": "Google Blog",
-      "url": "https://blog.google/rss/",
-      "category": "ai",
+      "name": "BBC World",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "BBC Business",
+      "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "DW Top",
+      "url": "https://rss.dw.com/rdf/rss-en-top",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "DW Business",
+      "url": "https://rss.dw.com/rdf/rss-en-bus",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "The Guardian World",
+      "url": "https://www.theguardian.com/world/rss",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "CNBC Economy",
+      "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "Euronews",
+      "url": "https://www.euronews.com/rss?format=mrss&level=theme&name=news",
+      "category": "world_econ",
+      "lookback_hours": 36,
+      "enabled": true
+    },
+    {
+      "name": "ScienceDaily Botany",
+      "url": "https://www.sciencedaily.com/rss/plants_animals/botany.xml",
+      "category": "bio_nature",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "ScienceDaily Plants & Animals",
+      "url": "https://www.sciencedaily.com/rss/plants_animals.xml",
+      "category": "bio_nature",
       "lookback_hours": 48,
       "enabled": true
     },
     {
-      "name": "OpenAI News",
-      "url": "https://openai.com/news/rss.xml",
-      "category": "ai",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "Anthropic News",
-      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
-      "category": "ai",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "Hugging Face Blog",
-      "url": "https://huggingface.co/blog/feed.xml",
-      "category": "ai",
+      "name": "Phys.org Plants & Animals",
+      "url": "https://phys.org/rss-feed/biology-news/plants-animals/",
+      "category": "bio_nature",
       "lookback_hours": 48,
       "enabled": true
     },
     {
-      "name": "MIT Tech Review",
-      "url": "https://www.technologyreview.com/feed/",
-      "category": "ai",
+      "name": "Quanta Biology",
+      "url": "https://www.quantamagazine.org/biology/feed/",
+      "category": "bio_nature",
+      "lookback_hours": 96,
+      "enabled": true
+    },
+    {
+      "name": "Nature News",
+      "url": "https://www.nature.com/nature.rss",
+      "category": "bio_nature",
       "lookback_hours": 48,
       "enabled": true
     },
     {
-      "name": "NN/g UX Research",
-      "url": "https://www.nngroup.com/feed/rss/",
-      "category": "ux_product",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "UX Collective",
-      "url": "https://uxdesign.cc/feed",
-      "category": "ux_product",
+      "name": "Mongabay",
+      "url": "https://news.mongabay.com/feed/",
+      "category": "bio_nature",
       "lookback_hours": 48,
-      "enabled": true
-    },
-    {
-      "name": "Smashing Magazine",
-      "url": "https://www.smashingmagazine.com/feed/",
-      "category": "ux_product",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "Lenny's Newsletter",
-      "url": "https://www.lennysnewsletter.com/feed",
-      "category": "ux_product",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "Product Hunt",
-      "url": "https://www.producthunt.com/feed",
-      "category": "ux_product",
-      "enabled": true
-    },
-    {
-      "name": "TechCrunch",
-      "url": "https://techcrunch.com/feed/",
-      "category": "tech_biz",
-      "enabled": true
-    },
-    {
-      "name": "The Verge",
-      "url": "https://www.theverge.com/rss/index.xml",
-      "category": "tech_biz",
-      "enabled": true
-    },
-    {
-      "name": "Platformer",
-      "url": "https://www.platformer.news/rss/",
-      "category": "tech_biz",
-      "lookback_hours": 48,
-      "enabled": true
-    },
-    {
-      "name": "Ahrefs Blog",
-      "url": "https://ahrefs.com/blog/feed/",
-      "category": "tech_biz",
-      "lookback_hours": 72,
-      "enabled": true
-    },
-    {
-      "name": "Quanta Magazine",
-      "url": "https://api.quantamagazine.org/feed/",
-      "category": "space_sci",
-      "lookback_hours": 72,
       "enabled": true
     },
     {
@@ -190,29 +251,74 @@
       "enabled": true
     },
     {
-      "name": "Ars Technica",
-      "url": "https://feeds.arstechnica.com/arstechnica/technology-lab",
-      "category": "hardware",
+      "name": "Quanta Magazine",
+      "url": "https://api.quantamagazine.org/feed/",
+      "category": "space_sci",
+      "lookback_hours": 72,
       "enabled": true
     },
     {
-      "name": "Lobste.rs",
-      "url": "https://lobste.rs/rss",
-      "category": "code",
-      "enabled": false
-    },
-    {
-      "name": "Simon Willison",
-      "url": "https://simonwillison.net/atom/everything/",
-      "category": "ai",
+      "name": "Ars Technica Science",
+      "url": "https://feeds.arstechnica.com/arstechnica/science",
+      "category": "space_sci",
       "lookback_hours": 48,
       "enabled": true
     },
     {
-      "name": "Krebs on Security",
-      "url": "https://krebsonsecurity.com/feed/",
-      "category": "sec",
-      "enabled": false
+      "name": "Google Blog",
+      "url": "https://blog.google/rss/",
+      "category": "ai_tech",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "OpenAI News",
+      "url": "https://openai.com/news/rss.xml",
+      "category": "ai_tech",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "Anthropic News",
+      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+      "category": "ai_tech",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "Hugging Face Blog",
+      "url": "https://huggingface.co/blog/feed.xml",
+      "category": "ai_tech",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "MIT Tech Review",
+      "url": "https://www.technologyreview.com/feed/",
+      "category": "ai_tech",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "Simon Willison",
+      "url": "https://simonwillison.net/atom/everything/",
+      "category": "ai_tech",
+      "lookback_hours": 48,
+      "enabled": true
+    },
+    {
+      "name": "IEEE Spectrum Robotics",
+      "url": "https://spectrum.ieee.org/feeds/topic/robotics.rss",
+      "category": "ai_tech",
+      "lookback_hours": 72,
+      "enabled": true
+    },
+    {
+      "name": "The Robot Report",
+      "url": "https://www.therobotreport.com/feed/",
+      "category": "ai_tech",
+      "lookback_hours": 48,
+      "enabled": true
     }
   ]
 }

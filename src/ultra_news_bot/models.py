@@ -17,7 +17,7 @@ class NewsItem(BaseModel):
     url: str
     source_kind: SourceKind
     source_name: str
-    category: str = "code"
+    category: str = "ai_tech"
     score: int = 0
     comments_count: int = 0
     published_at: datetime
@@ -59,6 +59,8 @@ class DigestPayload(BaseModel):
     model_filter: str
     model_summary: str
     cover_image_url: Optional[str] = None
+    cover_image_bytes: Optional[bytes] = None
+    cover_caption: str = ""
     entries: list[DigestEntry] = Field(default_factory=list)
     rendered_messages: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

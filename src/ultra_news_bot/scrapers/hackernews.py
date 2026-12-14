@@ -17,6 +17,7 @@ async def fetch_hackernews(
     since: datetime,
     limit: int = 40,
     min_score: int = 50,
+    default_category: str = "ai_tech",
 ) -> list[NewsItem]:
     """Fetch recent high-signal stories from Hacker News."""
     since_ts = int(since.timestamp())
@@ -52,7 +53,7 @@ async def fetch_hackernews(
                 url=url,
                 source_kind="hn",
                 source_name="Hacker News",
-                category="code",
+                category=default_category,
                 score=int(hit.get("points") or 0),
                 comments_count=int(hit.get("num_comments") or 0),
                 published_at=published_at,

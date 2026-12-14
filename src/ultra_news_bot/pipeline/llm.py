@@ -23,11 +23,11 @@ _monotonic = time.monotonic
 DECISION_API_VERSION = "v1beta"
 DECISION_DUP_THRESHOLD = 0.65
 _DECISION_SCORE_CRITERIA = (
-    "Skip: niche dev/CI/low-level",
+    "Skip: UX/design/marketing, phone/gadget review, local crime, gossip, or niche dev/CI",
     "Low impact",
     "Moderate interest",
-    "Strong product/UX/AI/tech story",
-    "Must-read major launch or breakthrough",
+    "Strong global/economy, biology/botany, space/science, or AI/robotics story",
+    "Must-read major world event, scientific discovery, or AI/robotics breakthrough",
 )
 
 
@@ -294,7 +294,7 @@ class GeminiRouter:
             if cfg.get("enabled", True)
         }
         if not active_cats:
-            active_cats = {"code": "WEB / PLATFORMS"}
+            active_cats = {"ai_tech": "ИИ, роботы и технологии"}
         default_cat = next(iter(active_cats))
 
         compact_all = [
@@ -310,11 +310,14 @@ class GeminiRouter:
         ]
         focus_line = f"Edition focus: {edition_focus}\n" if edition_focus else ""
         phase1_input = (
-            "Editorial rubric for a UX/product marketer and tech generalist:\n"
-            "- Prioritize: AI products & major model launches, UX/UI research, product design, "
-            "tech marketing & growth, big tech strategy, consumer gadgets, accessible science/space.\n"
-            "- Skip: niche developer tooling, compilers, CI/testing internals, low-level exploits, "
-            "router hacks, and obscure CLI utilities without mainstream product impact.\n"
+            "Editorial rubric for a globally minded reader (Europe/global perspective, not Russia/CIS local):\n"
+            "- Prioritize:\n"
+            "  1) Major world news & global macroeconomics (geopolitics, Europe/EU, central banks, trade, energy, major market shifts).\n"
+            "  2) Biology, botany, plant science, ecology, evolution, wildlife, and notable medical/neuroscience discoveries.\n"
+            "  3) Space exploration, astronomy, physics, energy, and fundamental science breakthroughs.\n"
+            "  4) Major AI models/agents, robotics/humanoids/physical AI, and frontier technology.\n"
+            "- STRICTLY SKIP: UX/UI design, product management, digital marketing/SEO, smartphone/camera/consumer gadget reviews, "
+            "local crime/accidents, celebrity/sports gossip, daily partisan political noise, and niche dev/CI/compiler tooling.\n"
             f"{focus_line}"
             f"Candidates:\n{json.dumps(compact_all, ensure_ascii=False)}"
         )
@@ -414,7 +417,7 @@ class GeminiRouter:
         )
 
         max_per_src = max(1, int(self.settings.max_items_per_source))
-        cat_soft_cap = max(3, (top_n + len(active_cats) - 1) // len(active_cats) + 1)
+        cat_soft_cap = max(2, min(3, (top_n + len(active_cats) - 1) // len(active_cats)))
         selected: list[SelectedItem] = []
         selected_uids: set[str] = set()
         src_counts: dict[str, int] = defaultdict(int)
@@ -468,6 +471,8 @@ class GeminiRouter:
         edition_focus: str = "",
     ) -> tuple[list[SelectedItem], str]:
         """Generative JSON fallback selector for Step 1."""
+        active_cats = [cid for cid, cfg in categories_cfg.items() if cfg.get("enabled", True)]
+        default_cat = active_cats[0] if active_cats else "ai_tech"
         cat_desc = ", ".join(
             f"{cid} ({cfg['label']})"
             for cid, cfg in categories_cfg.items()
@@ -486,15 +491,14 @@ class GeminiRouter:
         ]
 
         system_prompt = (
-            "You are a senior tech, UX, product, and digital marketing news editor. "
-            "Select the most impactful, non-duplicate stories for a UX/product marketer and tech generalist. "
-            "Prioritize AI products & major model launches, UX/UI research, product design, tech marketing & growth, "
-            "big tech strategy, consumer gadgets, and accessible science/space breakthroughs. "
-            "SKIP niche developer tooling, compilers, CI/testing internals, low-level exploits, router hacks, "
-            "and obscure CLI utilities unless they have major mainstream product impact. "
+            "You are a senior editor of a concise global daily news brief (global & European perspective). "
+            "Select the most impactful, non-duplicate stories across four pillars: "
+            "(1) major world events & macroeconomics, (2) biology, botany, plant science & nature, "
+            "(3) space & fundamental science, (4) AI breakthroughs, robotics & frontier tech. "
+            "STRICTLY SKIP UX/UI design, product management, digital marketing/SEO, consumer phone/camera/gadget reviews, "
+            "local crime, celebrity/sports gossip, routine political bickering, and niche developer/CI/compiler internals. "
             "Merge stories about the exact same event (keep the highest-signal uid). "
-            "Diversify sources: avoid picking more than 2-3 items from the same publication when other strong options exist. "
-            "Balance across active categories when quality permits. "
+            "Diversify sources (max 2 per publication) and aim for 2-3 strong stories per active category. "
             f"Active categories: {cat_desc}. "
             'Return strict JSON: {"selected": [{"uid": "...", "category": "...", "reason": "short"}]}'
         )
@@ -525,7 +529,7 @@ class GeminiRouter:
                 selected.append(
                     SelectedItem(
                         uid=uid,
-                        category=str(entry.get("category") or "code"),
+                        category=str(entry.get("category") or default_cat),
                         reason=str(entry.get("reason") or ""),
                     )
                 )
@@ -620,17 +624,15 @@ class GeminiRouter:
         ]
 
         system_prompt = (
-            "Ты главный редактор технологического дайджеста для UX-специалиста и продуктового маркетолога. "
-            "Пиши на живом, точном русском языке, без канцелярита, воды и хардкорного программистского жаргона. "
+            "Ты главный редактор короткого ежедневного дайджеста мировых событий, науки, биологии и технологий. "
+            "Пиши на живом, ясном, плотном русском языке, без канцелярита, воды, клише и нравоучений. "
             "Верни строгий JSON:\n"
-            '{"tldr": "...", "entries": [{"uid": "...", "headline": "...", "summary": "...", "insight": "..."}]}\n'
+            '{"tldr": "...", "entries": [{"uid": "...", "headline": "...", "summary": "..."}]}\n'
             "Правила:\n"
-            "- tldr: 1–2 коротких предложения (до 220 символов), главная картина и главный нерв этого выпуска.\n"
-            "- headline: точный, цепляющий заголовок без кликбейта.\n"
-            "- summary: выжимка в 2–3 предложения — конкретика, цифры и как это влияет на пользователей, продукт или рынок.\n"
-            "- insight: ОПЦИОНАЛЬНО (до 15 слов). Пиши ТОЛЬКО если есть конкретный, неочевидный практический вывод "
-            "для UX, продукта или маркетинга. Если новость общенаучная или вывод банальный вроде "
-            "«следите за трендом» / «используйте ИИ» — оставляй insight пустой строкой \"\"."
+            "- tldr: 1–2 коротких предложения (до 200 символов), главная картина дня.\n"
+            "- headline: точный, лаконичный заголовок (до 85 символов) без кликбейта.\n"
+            "- summary: максимально ёмкая выжимка в 1–2 предложения (до 220 символов) — только конкретный факт, "
+            "ключевая цифра и суть, почему это важно. Никаких вступлений и «инсайтов»."
         )
         user_prompt = json.dumps(payload, ensure_ascii=False)
 
@@ -647,15 +649,18 @@ class GeminiRouter:
             item = by_uid.get(uid)
             if not item:
                 continue
-            metric = f"{item.score}↑" if item.score > 0 else "RSS"
-            source_label = f"{item.source_name}: {metric}"
+            source_label = (
+                f"{item.source_name} ({item.score}↑)"
+                if item.score > 0
+                else item.source_name
+            )
             entries.append(
                 DigestEntry(
                     uid=uid,
                     category=item.category,
                     headline=str(raw.get("headline") or item.title).strip(),
                     summary=str(raw.get("summary") or item.snippet).strip(),
-                    insight=str(raw.get("insight") or "").strip(),
+                    insight="",
                     source_label=source_label,
                     url=item.url,
                     discussion_url=item.discussion_url,
@@ -671,13 +676,13 @@ class GeminiRouter:
     ) -> tuple[dict[str, Any], str]:
         """Synthesize 3-5 macro trends from the past week's saved digests."""
         system_prompt = (
-            "Ты главный редактор технологического дайджеста для UX-специалиста и продуктового маркетолога. "
+            "Ты главный редактор ежедневного дайджеста мировых событий, экономики, биологии, науки и технологий. "
             "Проанализируй все выпуски за неделю и собери ёмкие «Итоги недели» на живом русском языке без воды.\n"
             "Верни строгий JSON:\n"
             "{\n"
-            '  "tldr": "1–2 предложения: главная тема недели",\n'
+            '  "tldr": "1–2 предложения: главная картина недели",\n'
             '  "trends": [\n'
-            '    {"title": "Короткий заголовок тренда", "summary": "2–3 предложения, связывающие события недели", "takeaway": "1 короткий практический вывод"}\n'
+            '    {"title": "Короткий заголовок тренда", "summary": "1–2 плотных предложения, связывающие события недели", "takeaway": "1 короткий вывод по сути"}\n'
             "  ],\n"
             '  "watch_next": "1 предложение: за чем следить на следующей неделе"\n'
             "}\n"
