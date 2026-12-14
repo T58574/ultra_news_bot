@@ -337,6 +337,23 @@ def _draw_delta_arrow(
     draw.polygon(pts, fill=color)
 
 
+def _fit_font(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    candidates: tuple[str, ...],
+    max_size: int,
+    max_width: int,
+    min_size: int = 28,
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Pick the largest font size up to max_size that fits cleanly inside max_width."""
+    for size in range(max_size, min_size - 1, -2):
+        font = _load_font(candidates, size)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return font
+    return _load_font(candidates, min_size)
+
+
 def render_cover_card(
     created_at: datetime,
     quotes: list[MarketQuote],
@@ -348,22 +365,21 @@ def render_cover_card(
     # Drawing in RGBA mode onto an RGB canvas enables true alpha blending for glass cards & borders
     draw = ImageDraw.Draw(canvas, "RGBA")
 
-    font_eyebrow = _load_font(_FONT_CANDIDATES_REGULAR, 22)
-    font_weekday = _load_font(_FONT_CANDIDATES_DISPLAY, 78)
-    font_date = _load_font(_FONT_CANDIDATES_REGULAR, 44)
-    font_ticker_label = _load_font(_FONT_CANDIDATES_REGULAR, 21)
-    font_price = _load_font(_FONT_CANDIDATES_NUMBERS, 42)
-    font_delta = _load_font(_FONT_CANDIDATES_NUMBERS, 25)
+    font_eyebrow = _load_font(_FONT_CANDIDATES_REGULAR, 26)
+    font_weekday = _load_font(_FONT_CANDIDATES_DISPLAY, 88)
+    font_date = _load_font(_FONT_CANDIDATES_REGULAR, 52)
+    font_ticker_label = _load_font(_FONT_CANDIDATES_DISPLAY, 30)
+    font_delta = _load_font(_FONT_CANDIDATES_NUMBERS, 36)
 
-    pad_x = 76
-    top_y = 64
+    pad_x = 48
+    top_y = 38
 
     # Subtle top eyebrow bar
     draw.text(
         (pad_x, top_y),
         "ULTRA NEWS  ·  DAILY BRIEF",
         font=font_eyebrow,
-        fill=(226, 232, 240, 195),
+        fill=(226, 232, 240, 205),
     )
     time_text = created_at.strftime("%H:%M")
     time_bbox = draw.textbbox((0, 0), time_text, font=font_eyebrow)
@@ -372,100 +388,130 @@ def render_cover_card(
         (COVER_WIDTH - pad_x - time_w, top_y),
         time_text,
         font=font_eyebrow,
-        fill=(226, 232, 240, 165),
+        fill=(226, 232, 240, 180),
     )
 
     # Hero Russian weekday & date
     weekday_str, date_str = format_russian_date(created_at)
     draw.text(
-        (pad_x, 152),
+        (pad_x, 94),
         weekday_str,
         font=font_weekday,
         fill=(255, 255, 255, 255),
     )
     draw.text(
-        (pad_x, 252),
+        (pad_x, 200),
         date_str,
         font=font_date,
-        fill=(218, 226, 238, 230),
+        fill=(222, 230, 242, 235),
     )
 
     # Clean hairline separator
     draw.line(
-        [(pad_x, 356), (COVER_WIDTH - pad_x, 356)],
-        fill=(255, 255, 255, 48),
+        [(pad_x, 294), (COVER_WIDTH - pad_x, 294)],
+        fill=(255, 255, 255, 56),
         width=2,
     )
 
-    # Market quote cards row
+    # Large, thumbnail-legible market quote cards row
     card_count = max(1, len(quotes))
-    gap = 26
+    gap = 20
     total_w = COVER_WIDTH - 2 * pad_x
     card_w = (total_w - gap * (card_count - 1)) // card_count
-    card_h = 236
-    card_y = 408
+    card_h = 336
+    card_y = 334
+    card_pad_x = 26
+    inner_w = card_w - 2 * card_pad_x
 
     for idx, quote in enumerate(quotes):
         cx = pad_x + idx * (card_w + gap)
         rect = (cx, card_y, cx + card_w, card_y + card_h)
         draw.rounded_rectangle(
             rect,
-            radius=22,
-            fill=(15, 20, 30, 188),
-            outline=(255, 255, 255, 44),
+            radius=24,
+            fill=(14, 19, 29, 200),
+            outline=(255, 255, 255, 52),
             width=2,
         )
 
         # Label
         draw.text(
-            (cx + 30, card_y + 28),
+            (cx + card_pad_x, card_y + 28),
             quote.label,
             font=font_ticker_label,
-            fill=(176, 190, 208, 220),
+            fill=(196, 210, 228, 235),
         )
 
-        # Price
-        draw.text(
-            (cx + 30, card_y + 78),
+        # Price (large bold, auto-fit to card inner width so big numbers never clip)
+        price_font = _fit_font(
+            draw,
             quote.price_text,
-            font=font_price,
+            _FONT_CANDIDATES_NUMBERS,
+            max_size=62,
+            max_width=inner_w,
+            min_size=36,
+        )
+        price_bbox = draw.textbbox((0, 0), quote.price_text, font=price_font)
+        price_h = price_bbox[3] - price_bbox[1]
+        price_band_top = card_y + 94
+        price_band_h = 92
+        draw.text(
+            (cx + card_pad_x, price_band_top + (price_band_h - price_h) // 2 - price_bbox[1]),
+            quote.price_text,
+            font=price_font,
             fill=(255, 255, 255, 255),
         )
 
         # Change % with crisp green/red arrow
-        delta_y = card_y + 158
+        delta_y = card_y + 224
         if quote.change_pct is not None:
             is_up = quote.change_pct >= 0
             delta_color = (74, 222, 128, 255) if is_up else (248, 113, 113, 255)
-            badge_bg = (22, 101, 52, 95) if is_up else (127, 29, 29, 105)
+            badge_bg = (22, 101, 52, 118) if is_up else (127, 29, 29, 128)
             pct_text = f"{quote.change_pct:+.2f}%"
-            pct_bbox = draw.textbbox((0, 0), pct_text, font=font_delta)
+            delta_font = _fit_font(
+                draw,
+                pct_text,
+                _FONT_CANDIDATES_NUMBERS,
+                max_size=38,
+                max_width=inner_w - 64,
+                min_size=24,
+            )
+            pct_bbox = draw.textbbox((0, 0), pct_text, font=delta_font)
             pct_w = pct_bbox[2] - pct_bbox[0]
             pct_h = pct_bbox[3] - pct_bbox[1]
 
-            pill_x0 = cx + 30
+            pill_x0 = cx + card_pad_x
             pill_y0 = delta_y
-            pill_w = 16 + 18 + 12 + pct_w + 18
-            pill_h = max(44, pct_h + 18)
+            arrow_size = 20
+            pill_w = min(inner_w, 20 + arrow_size + 16 + pct_w + 22)
+            pill_h = max(68, pct_h + 26)
             draw.rounded_rectangle(
                 (pill_x0, pill_y0, pill_x0 + pill_w, pill_y0 + pill_h),
-                radius=12,
+                radius=16,
                 fill=badge_bg,
             )
             center_y = pill_y0 + pill_h // 2
-            _draw_delta_arrow(draw, pill_x0 + 16, center_y, is_up=is_up, color=delta_color, size=14)
+            _draw_delta_arrow(
+                draw,
+                pill_x0 + 20,
+                center_y,
+                is_up=is_up,
+                color=delta_color,
+                size=arrow_size,
+            )
             draw.text(
-                (pill_x0 + 44, pill_y0 + (pill_h - pct_h) // 2 - pct_bbox[1]),
+                (pill_x0 + 20 + arrow_size + 16, pill_y0 + (pill_h - pct_h) // 2 - pct_bbox[1]),
                 pct_text,
-                font=font_delta,
+                font=delta_font,
                 fill=delta_color,
             )
         else:
             draw.text(
-                (cx + 30, delta_y + 6),
+                (cx + card_pad_x, delta_y + 12),
                 "н/д",
                 font=font_delta,
-                fill=(148, 163, 184, 180),
+                fill=(148, 163, 184, 190),
             )
 
     buf = io.BytesIO()
