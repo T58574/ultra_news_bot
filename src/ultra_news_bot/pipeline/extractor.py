@@ -55,7 +55,11 @@ def _extract_og_image(html: str, base_url: str) -> Optional[str]:
     return None
 
 
-async def _enrich_single_item(client: httpx.AsyncClient, item: NewsItem) -> None:
+async def _enrich_single_item(
+    client: httpx.AsyncClient,
+    item: NewsItem,
+    extract_lock: asyncio.Lock,
+) -> None:
     if not is_safe_public_url(item.url):
         return
     try:
@@ -77,12 +81,15 @@ async def _enrich_single_item(client: httpx.AsyncClient, item: NewsItem) -> None
     if not item.image_url:
         item.image_url = _extract_og_image(html, str(item.url))
 
-    extracted = await asyncio.to_thread(
-        trafilatura.extract,
-        html,
-        include_comments=False,
-        include_tables=False,
-    )
+    # trafilatura shares a module-level lxml HTMLParser (trafilatura.utils.HTML_PARSER),
+    # which is not thread-safe under concurrent asyncio.to_thread calls.
+    async with extract_lock:
+        extracted = await asyncio.to_thread(
+            trafilatura.extract,
+            html,
+            include_comments=False,
+            include_tables=False,
+        )
     if extracted:
         item.full_text = extracted[:3500].strip()
 
@@ -92,4 +99,5 @@ async def enrich_selected_items(
     items: list[NewsItem],
 ) -> None:
     """Download full text and cover images for the selected top items."""
-    await asyncio.gather(*(_enrich_single_item(client, item) for item in items))
+    extract_lock = asyncio.Lock()
+    await asyncio.gather(*(_enrich_single_item(client, item, extract_lock) for item in items))
