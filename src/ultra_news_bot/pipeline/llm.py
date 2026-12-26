@@ -549,51 +549,74 @@ class GeminiRouter:
 
         filter_model = self.settings.gemini_filter_model
         if is_decision_model(filter_model):
-            try:
-                selected, used_model = await self._select_with_decision_model(
-                    filter_model,
-                    candidates,
-                    categories_cfg=categories_cfg,
-                    top_n=top_n,
-                    recent_titles=recent_titles,
-                    edition_focus=edition_focus,
-                )
-                if selected:
-                    return selected, used_model
-                raise RuntimeError("Decisions API produced empty selection")
-            except Exception as exc:
-                logger.warning(
-                    "Decision model %s failed (%s); falling back to generative filter models",
-                    filter_model,
-                    exc,
-                )
-                gen_candidates = [
-                    m for m in self.settings.gemini_fallback_models if not is_decision_model(m)
-                ]
-                fallback_primary = (
-                    gen_candidates[0] if gen_candidates else self.settings.gemini_summary_model
-                )
-                selected, used_model = await self._select_with_generative_model(
-                    fallback_primary,
-                    candidates,
-                    categories_cfg=categories_cfg,
-                    top_n=top_n,
-                    recent_titles=recent_titles,
-                    edition_focus=edition_focus,
-                )
-                if is_rate_limit_error(exc):
-                    self.warnings.append(
-                        f"{filter_model}: упор в лимит (429), использован fallback -> {used_model}"
+            decision_candidates = [filter_model]
+            for m in self.settings.gemini_fallback_models:
+                if is_decision_model(m) and m not in decision_candidates:
+                    decision_candidates.append(m)
+
+            failed_decisions: list[tuple[str, Exception]] = []
+            for d_model in decision_candidates:
+                try:
+                    selected, used_model = await self._select_with_decision_model(
+                        d_model,
+                        candidates,
+                        categories_cfg=categories_cfg,
+                        top_n=top_n,
+                        recent_titles=recent_titles,
+                        edition_focus=edition_focus,
                     )
-                elif is_transient_error(exc):
-                    self.warnings.append(
-                        f"{filter_model}: перегрузка (503/5xx), использован fallback -> {used_model}"
+                    if selected:
+                        for failed_model, failed_exc in failed_decisions:
+                            if is_rate_limit_error(failed_exc):
+                                self.warnings.append(
+                                    f"{failed_model}: упор в лимит (429), использован fallback -> {used_model}"
+                                )
+                            elif is_transient_error(failed_exc):
+                                self.warnings.append(
+                                    f"{failed_model}: перегрузка (503/5xx), использован fallback -> {used_model}"
+                                )
+                            else:
+                                self.warnings.append(
+                                    f"{failed_model}: ошибка отбора, использован fallback -> {used_model}"
+                                )
+                        return selected, used_model
+                    raise RuntimeError("Decisions API produced empty selection")
+                except Exception as exc:
+                    failed_decisions.append((d_model, exc))
+                    logger.warning(
+                        "Decision model %s failed (%s); trying next fallback",
+                        d_model,
+                        exc,
                     )
-                else:
-                    self.warnings.append(
-                        f"{filter_model}: ошибка отбора, использован fallback -> {used_model}"
-                    )
-                return selected, used_model
+
+            gen_candidates = [
+                m for m in self.settings.gemini_fallback_models if not is_decision_model(m)
+            ]
+            fallback_primary = (
+                gen_candidates[0] if gen_candidates else self.settings.gemini_summary_model
+            )
+            selected, used_model = await self._select_with_generative_model(
+                fallback_primary,
+                candidates,
+                categories_cfg=categories_cfg,
+                top_n=top_n,
+                recent_titles=recent_titles,
+                edition_focus=edition_focus,
+            )
+            last_exc = failed_decisions[-1][1]
+            if is_rate_limit_error(last_exc):
+                self.warnings.append(
+                    f"{filter_model}: упор в лимит (429), использован fallback -> {used_model}"
+                )
+            elif is_transient_error(last_exc):
+                self.warnings.append(
+                    f"{filter_model}: перегрузка (503/5xx), использован fallback -> {used_model}"
+                )
+            else:
+                self.warnings.append(
+                    f"{filter_model}: ошибка отбора, использован fallback -> {used_model}"
+                )
+            return selected, used_model
 
         return await self._select_with_generative_model(
             filter_model,

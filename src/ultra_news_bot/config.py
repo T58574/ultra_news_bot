@@ -23,13 +23,16 @@ class Settings(BaseSettings):
 
     google_api_key: str = Field(default="", alias="GOOGLE_API_KEY")
     gemini_filter_model: str = Field(
-        default="gemini-decision-1", alias="GEMINI_FILTER_MODEL"
+        default="gemini-decision-2", alias="GEMINI_FILTER_MODEL"
     )
     gemini_summary_model: str = Field(
-        default="gemini-4-hydrogen", alias="GEMINI_SUMMARY_MODEL"
+        default="gemini-helium", alias="GEMINI_SUMMARY_MODEL"
     )
     gemini_fallback_models_raw: str = Field(
-        default="gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite",
+        default=(
+            "gemini-decision-1,gemini-4-helium,gemini-4-hydrogen,"
+            "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+        ),
         alias="GEMINI_FALLBACK_MODELS",
     )
     gemini_request_delay_seconds: float = Field(

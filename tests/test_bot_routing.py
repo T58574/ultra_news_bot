@@ -388,3 +388,60 @@ async def test_decision_model_falls_back_to_generative_on_rate_limit(tmp_path: P
     assert gen_models == ["gemini-3.8-flash"]
     assert [s.uid for s in selected] == ["item:0"]
     assert any("gemini-decision-1" in w and "429" in w for w in router.warnings)
+
+
+@pytest.mark.asyncio
+async def test_decision_model_falls_back_to_secondary_decision_before_generative(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        GOOGLE_API_KEY="test-key",
+        GEMINI_FILTER_MODEL="gemini-decision-2",
+        GEMINI_FALLBACK_MODELS="gemini-decision-1,gemini-4-helium,gemini-4-hydrogen",
+        GEMINI_REQUEST_DELAY_SECONDS=0.0,
+        GEMINI_MAX_ATTEMPTS=1,
+        _env_file=None,
+    )
+    db = BotDatabase(tmp_path / "bot.db")
+    router = GeminiRouter(settings, db)
+    cats = {"ux_product": {"label": "UX / DESIGN / PRODUCT", "enabled": True}}
+
+    called_models: list[str] = []
+
+    def fake_decisions_create(*, model: str, input: str, questions: dict, api_version: str) -> MagicMock:
+        called_models.append(model)
+        if model == "gemini-decision-2":
+            raise RuntimeError("503 UNAVAILABLE")
+        resp = MagicMock()
+        resp.usage = {"total_input_tokens": 200}
+        if "s_0" in questions:
+            resp.answers = {"s_0": {"score": 3.5}, "s_1": {"score": 0.5}, "s_2": {"score": 1.0}}
+        else:
+            resp.answers = {
+                "c_0": {"choice": "ux_product"},
+                "c_1": {"choice": "ux_product"},
+                "d_1": {"noul": 0.1},
+                "c_2": {"choice": "ux_product"},
+                "d_2": {"noul": 0.1},
+            }
+        return resp
+
+    router._client = MagicMock()
+    router._client.decisions.create = fake_decisions_create
+    router._client.models.generate_content = MagicMock(side_effect=AssertionError("should not call gen"))
+
+    selected, used_model = await router.select_top_items(
+        _sample_items(),
+        categories_cfg=cats,
+        top_n=2,
+    )
+
+    assert used_model == "gemini-decision-1"
+    assert called_models == ["gemini-decision-2", "gemini-decision-1", "gemini-decision-1"]
+    assert [s.uid for s in selected] == ["item:0", "item:2"]
+    assert router._model_candidates("gemini-helium") == [
+        "gemini-helium",
+        "gemini-4-helium",
+        "gemini-4-hydrogen",
+    ]
+    assert any("gemini-decision-2" in w and "gemini-decision-1" in w for w in router.warnings)
